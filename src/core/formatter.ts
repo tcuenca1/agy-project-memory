@@ -1,0 +1,158 @@
+import type {
+  MemoryRecord,
+  SessionHandoffRecord,
+  TaskRecord,
+  WorkspaceRecord,
+} from './types.js';
+
+const KIND_LABELS: Record<MemoryRecord['kind'], string> = {
+  decision: 'Decisión',
+  note: 'Nota',
+  convention: 'Convención',
+  gotcha: 'Advertencia',
+  milestone: 'Hito',
+};
+
+const TASK_STATUS_ICONS: Record<TaskRecord['status'], string> = {
+  in_progress: '🔄',
+  blocked: '⛔',
+  todo: '⬜',
+  done: '✅',
+};
+
+function clip(text: string, maxLen: number): string {
+  const singleLine = text.replace(/\s+/g, ' ').trim();
+  if (singleLine.length <= maxLen) return singleLine;
+  return `${singleLine.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`;
+}
+
+function shortDate(iso: string): string {
+  return iso.slice(0, 10);
+}
+
+export interface FormatContextOptions {
+  maxChars?: number;
+  maxDecisions?: number;
+  maxTasks?: number;
+  maxHandoffs?: number;
+}
+
+/**
+ * Construye el `systemMessage` compacto que inyecta el hook `SessionStart`.
+ * Prioriza elementos fijados (pinned), decisiones activas, tareas abiertas y handoffs recientes,
+ * respetando un presupuesto estricto de caracteres para no inflar la ventana de contexto.
+ */
+export function formatSessionStartMessage(
+  workspace: WorkspaceRecord,
+  memories: MemoryRecord[],
+  tasks: TaskRecord[],
+  handoffs: SessionHandoffRecord[],
+  options?: FormatContextOptions,
+): string {
+  const maxChars = options?.maxChars ?? 3200;
+  const maxDecisions = options?.maxDecisions ?? 6;
+  const maxTasks = options?.maxTasks ?? 8;
+  const maxHandoffs = options?.maxHandoffs ?? 3;
+
+  const activeMemories = memories.filter((m) => m.status === 'active');
+  const activeTasks = tasks.filter((t) => t.status !== 'done');
+
+  const isEmpty =
+    !workspace.summary &&
+    !workspace.currentFocus &&
+    workspace.techStack.length === 0 &&
+    activeMemories.length === 0 &&
+    activeTasks.length === 0 &&
+    handoffs.length === 0;
+
+  const header = `[Memoria de Proyecto · ${workspace.name} | workspace_path: ${workspace.path}]`;
+
+  if (isEmpty) {
+    return [
+      header,
+      'Aún no hay memoria guardada para este proyecto. Si completas un hito, tomas una decisión de arquitectura o defines tareas clave, inicialízala con `update_project_state`, `save_decision` o `log_session_handoff`.',
+    ].join('\n');
+  }
+
+  const sections: string[] = [header];
+
+  // 1. Estado vivo del proyecto
+  const stateLines: string[] = [];
+  if (workspace.summary) {
+    stateLines.push(`- **Resumen:** ${clip(workspace.summary, 280)}`);
+  }
+  if (workspace.currentFocus) {
+    stateLines.push(`- **Foco actual:** ${clip(workspace.currentFocus, 220)}`);
+  }
+  if (workspace.techStack.length > 0) {
+    stateLines.push(`- **Stack:** ${workspace.techStack.join(', ')}`);
+  }
+  if (stateLines.length > 0) {
+    sections.push(stateLines.join('\n'));
+  }
+
+  // 2. Recuerdos fijados y decisiones recientes
+  const pinned = activeMemories.filter((m) => m.pinned);
+  const nonPinnedDecisions = activeMemories.filter((m) => !m.pinned && m.kind === 'decision');
+  const nonPinnedOthers = activeMemories.filter((m) => !m.pinned && m.kind !== 'decision');
+
+  const highlighted: MemoryRecord[] = [
+    ...pinned,
+    ...nonPinnedDecisions.slice(0, maxDecisions),
+  ];
+
+  if (highlighted.length < maxDecisions && nonPinnedOthers.length > 0) {
+    highlighted.push(...nonPinnedOthers.slice(0, maxDecisions - highlighted.length));
+  }
+
+  if (highlighted.length > 0) {
+    const lines = ['**Decisiones y recuerdos clave:**'];
+    for (const mem of highlighted) {
+      const pinBadge = mem.pinned ? '📌 ' : '';
+      const kindLabel = KIND_LABELS[mem.kind];
+      const rationaleSnippet = mem.rationale ? ` (Motivo: ${clip(mem.rationale, 100)})` : '';
+      lines.push(
+        `- ${pinBadge}[${kindLabel}] **${clip(mem.title, 90)}**: ${clip(mem.content, 160)}${rationaleSnippet}`,
+      );
+    }
+    sections.push(lines.join('\n'));
+  }
+
+  // 3. Tareas activas / pendientes / bloqueadas
+  if (activeTasks.length > 0) {
+    const lines = ['**Tareas activas:**'];
+    for (const task of activeTasks.slice(0, maxTasks)) {
+      const icon = TASK_STATUS_ICONS[task.status];
+      const prio = task.priority === 'high' ? ' [Alta]' : '';
+      const desc = task.description ? ` — ${clip(task.description, 100)}` : '';
+      lines.push(`- ${icon} ${clip(task.title, 90)}${prio}${desc}`);
+    }
+    if (activeTasks.length > maxTasks) {
+      lines.push(`- … y ${activeTasks.length - maxTasks} tarea(s) adicional(es).`);
+    }
+    sections.push(lines.join('\n'));
+  }
+
+  // 4. Últimas entregas de otros chats (handoffs)
+  if (handoffs.length > 0) {
+    const lines = ['**Últimas entregas de otros chats:**'];
+    for (const h of handoffs.slice(0, maxHandoffs)) {
+      const next = h.nextSteps.length > 0 ? ` | Siguiente: ${clip(h.nextSteps[0], 90)}` : '';
+      lines.push(`- (${shortDate(h.createdAt)}) **${clip(h.title, 80)}**: ${clip(h.summary, 150)}${next}`);
+    }
+    sections.push(lines.join('\n'));
+  }
+
+  const footer =
+    'Usa `search_memory` para consultar detalles históricos y registra decisiones o entregas con `save_decision`, `update_project_state` y `log_session_handoff`.';
+  sections.push(footer);
+
+  const fullText = sections.join('\n\n');
+  if (fullText.length <= maxChars) {
+    return fullText;
+  }
+
+  const truncationSuffix = `\n… (contexto truncado; usa \`search_memory\` o \`get_project_context\` para ver el detalle completo)\n\n${footer}`;
+  const budget = Math.max(200, maxChars - truncationSuffix.length);
+  return `${fullText.slice(0, budget).trimEnd()}${truncationSuffix}`;
+}

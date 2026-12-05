@@ -1,0 +1,45 @@
+{
+  "name": "agy-project-memory",
+  "version": "1.0.0",
+  "description": "Plugin open-source para Antigravity: memoria compartida y persistente entre chats del mismo proyecto con SQLite + FTS5, hook SessionStart y panel visual MCP App.",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "Terry Cuenca",
+    "url": "https://github.com/tcuenca1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tcuenca1/agy-project-memory.git"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "npm run build:server && npm run build:ui",
+    "build:server": "tsc -p tsconfig.json",
+    "build:ui": "vite build",
+    "dev:ui": "vite",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "install:plugin": "npm run build && node scripts/install.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.1.3"
+  }
+}

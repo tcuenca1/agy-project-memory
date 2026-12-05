@@ -1,0 +1,118 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { openMemoryDatabase } from '../src/core/db.js';
+import { ProjectMemoryRepository } from '../src/core/repository.js';
+import { runSessionStart } from '../src/hooks/session-start.js';
+
+const tempDirs: string[] = [];
+
+function createTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('Hook SessionStart', () => {
+  it('inyecta mensaje mínimo de bootstrap cuando el proyecto aún no tiene memoria', () => {
+    const dataDir = createTempDir('agy-mem-data-');
+    const wsDir = createTempDir('agy-mem-ws-');
+    const dbPath = path.join(dataDir, 'memory.sqlite');
+
+    const output = runSessionStart(
+      { workspacePaths: [wsDir], conversationId: 'conv-1', hookEventName: 'SessionStart' },
+      { dbPath },
+    );
+
+    expect(output.injectSteps).toHaveLength(1);
+    const msg = output.injectSteps![0].systemMessage.systemMessage;
+    expect(msg).toContain('Aún no hay memoria guardada');
+    expect(msg).toContain('workspace_path:');
+  });
+
+  it('inyecta resumen, decisiones fijadas, tareas activas y handoffs recientes respetando el límite de caracteres', () => {
+    const dataDir = createTempDir('agy-mem-data-');
+    const wsDir = createTempDir('agy-mem-ws-');
+    const dbPath = path.join(dataDir, 'memory.sqlite');
+
+    const db = openMemoryDatabase(dbPath);
+    const repo = new ProjectMemoryRepository(db);
+    const ws = repo.ensureWorkspace(wsDir);
+    repo.updateWorkspaceState(ws.id, {
+      summary: 'Plataforma de analítica académica.',
+      currentFocus: 'Integrar FTS5 y panel visual.',
+      techStack: ['TypeScript', 'SQLite'],
+    });
+    repo.createMemory({
+      workspaceId: ws.id,
+      kind: 'decision',
+      title: 'Usar node:sqlite nativo',
+      content: 'Cero dependencias C++ nativas.',
+      rationale: 'Instalación limpia en Windows/macOS/Linux.',
+      pinned: true,
+    });
+    repo.createTask({ workspaceId: ws.id, title: 'Tarea pendiente', status: 'in_progress', priority: 'high' });
+    repo.createTask({ workspaceId: ws.id, title: 'Tarea terminada', status: 'done' });
+    repo.createHandoff({
+      workspaceId: ws.id,
+      title: 'Core DB listo',
+      summary: 'Migraciones y triggers FTS5 verificados.',
+      nextSteps: ['Conectar UI'],
+    });
+    db.close();
+
+    const output = runSessionStart({ workspacePaths: [wsDir] }, { dbPath, maxChars: 2500 });
+    const msg = output.injectSteps![0].systemMessage.systemMessage;
+
+    expect(msg).toContain('Plataforma de analítica académica.');
+    expect(msg).toContain('📌 [Decisión] **Usar node:sqlite nativo**');
+    expect(msg).toContain('Tarea pendiente');
+    expect(msg).not.toContain('Tarea terminada');
+    expect(msg).toContain('Core DB listo');
+    expect(msg.length).toBeLessThanOrEqual(2500);
+  });
+
+  it('ejecuta el binario compilado dist/hooks/session-start.js vía stdin/stdout JSON', () => {
+    const dataDir = createTempDir('agy-mem-e2e-data-');
+    const wsDir = createTempDir('agy-mem-e2e-ws-');
+    const hookScript = path.resolve('dist/hooks/session-start.js');
+
+    const payload = JSON.stringify({
+      conversationId: 'conv-e2e',
+      workspacePaths: [wsDir],
+      cwd: wsDir,
+      hookEventName: 'SessionStart',
+    });
+
+    const result = spawnSync(process.execPath, [hookScript], {
+      input: payload,
+      encoding: 'utf8',
+      env: { ...process.env, PLUGIN_DATA: dataDir },
+    });
+
+    expect(result.status).toBe(0);
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.injectSteps).toHaveLength(1);
+    expect(parsed.injectSteps[0].systemMessage.systemMessage).toContain('workspace_path:');
+  });
+
+  it('es fail-safe ante JSON malformado en stdin (retorna {} y exit code 0)', () => {
+    const hookScript = path.resolve('dist/hooks/session-start.js');
+    const result = spawnSync(process.execPath, [hookScript], {
+      input: '{invalid json',
+      encoding: 'utf8',
+    });
+
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({});
+  });
+});

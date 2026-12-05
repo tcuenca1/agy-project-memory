@@ -1,0 +1,59 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ProjectMemoryRepository } from '../core/repository.js';
+import type { WorkspaceRecord } from '../core/types.js';
+
+export const APP_RESOURCE_URI = 'ui://agy-project-memory/app.html';
+export const APP_MIME_TYPE = 'text/html;profile=mcp-app';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export function resolveTargetWorkspace(
+  repo: ProjectMemoryRepository,
+  input?: { workspace_id?: string; workspace_path?: string },
+): WorkspaceRecord {
+  if (input?.workspace_id?.trim()) {
+    const byId = repo.getWorkspaceById(input.workspace_id.trim());
+    if (!byId) {
+      throw new Error(`No se encontró un proyecto con workspace_id="${input.workspace_id}".`);
+    }
+    repo.touchWorkspace(byId.id);
+    return byId;
+  }
+
+  if (input?.workspace_path?.trim()) {
+    return repo.ensureWorkspace(input.workspace_path.trim());
+  }
+
+  const recent = repo.getMostRecentWorkspace();
+  if (recent) {
+    return recent;
+  }
+
+  return repo.ensureWorkspace(process.cwd());
+}
+
+export function loadAppHtml(): string {
+  const overridePath = process.env.AGY_MEMORY_APP_HTML?.trim();
+  const candidates = [
+    overridePath,
+    path.resolve(__dirname, '../ui/index.html'),
+    path.resolve(__dirname, '../../dist/ui/index.html'),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) {
+      return fs.readFileSync(filePath, 'utf8');
+    }
+  }
+
+  return `<!doctype html>
+<html lang="es">
+  <head><meta charset="utf-8" /><title>Memoria de Proyecto</title></head>
+  <body style="font-family: system-ui, sans-serif; padding: 20px;">
+    <h2>Interfaz de Memoria de Proyecto no compilada</h2>
+    <p>Ejecuta <code>npm run build</code> para generar <code>dist/ui/index.html</code>.</p>
+  </body>
+</html>`;
+}

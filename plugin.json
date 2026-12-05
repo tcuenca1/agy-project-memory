@@ -1,0 +1,20 @@
+{
+  "name": "agy-project-memory",
+  "displayName": "Memoria de Proyecto",
+  "version": "1.0.0",
+  "description": "Memoria compartida y persistente entre chats de un mismo proyecto en Antigravity con hook SessionStart, servidor MCP SQLite + FTS5 y panel visual lateral.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Terry Cuenca",
+    "url": "https://github.com/tcuenca1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tcuenca1/agy-project-memory"
+  },
+  "suggestedPrompts": [
+    "Abre el panel de Memoria de Proyecto y muéstrame las decisiones activas y tareas pendientes",
+    "Busca en la memoria histórica del proyecto decisiones previas sobre arquitectura o base de datos",
+    "Registra una entrega de sesión con lo que acabamos de implementar y los próximos pasos"
+  ]
+}
