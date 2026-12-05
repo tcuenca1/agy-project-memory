@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { formatSessionStartMessage } from '../core/formatter.js';
 import type { ProjectMemoryRepository } from '../core/repository.js';
-import { APP_RESOURCE_URI, resolveTargetWorkspace } from './helpers.js';
+import { APP_RESOURCE_URI, resolveActiveWorkspaceFromHost, resolveTargetWorkspace } from './helpers.js';
 
 const memoryKindSchema = z.enum(['decision', 'note', 'convention', 'gotcha', 'milestone']);
 const taskStatusSchema = z.enum(['todo', 'in_progress', 'blocked', 'done']);
@@ -344,10 +344,7 @@ export function registerModelTools(server: McpServer, repo: ProjectMemoryReposit
       },
     },
     async (args) => {
-      const workspace =
-        args.workspace_id || args.workspace_path
-          ? resolveTargetWorkspace(repo, args)
-          : repo.getMostRecentWorkspace();
+      const workspace = await resolveActiveWorkspaceFromHost(server, repo, args);
 
       const dashboard = repo.getDashboard(workspace?.id);
       const initialHits =

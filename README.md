@@ -23,7 +23,7 @@ Plugin open-source para **Antigravity** que elimina el aislamiento entre chats d
 | Componente | Ubicación | Responsabilidad |
 | :--- | :--- | :--- |
 | **Core SQLite + FTS5** | `src/core/` | Normalización de workspaces (resolución a raíz Git), migraciones WAL, repositorio CRUD, búsqueda BM25 y formateador compacto con límite de caracteres. |
-| **Hook `SessionStart`** | `hooks.json` + `src/hooks/session-start.ts` | Lee el contexto de la sesión por `stdin` (JSON camelCase), consulta `${PLUGIN_DATA}/memory.sqlite` y devuelve `injectSteps` fail-safe por `stdout`. |
+| **Hooks `SessionStart` y `PreInvocation`** | `hooks.json` + `src/hooks/` | `SessionStart` inyecta el contexto compacto por `stdout` (fail-safe); `PreInvocation` actualiza el workspace activo sin añadir tokens al cambiar entre proyectos. |
 | **Servidor MCP** | `mcp_config.json` + `src/mcp/` | Expone 7 herramientas para el agente, 9 herramientas `app-only` (`visibility: ["app"]`) y el recurso `ui://agy-project-memory/app.html`. |
 | **MCP App (UI)** | `ui/` → `dist/ui/index.html` | Interfaz React conectada con `@modelcontextprotocol/ext-apps` (entrypoints `aux_pane` y `global`), con persistencia inmediata vía `app.callServerTool()`. |
 | **Regla y Skill** | `rules/AGENTS.md`, `skills/project-memory/SKILL.md` | Definen el protocolo de lectura, registro de ADRs y cierre limpio de sesiones entre chats. |

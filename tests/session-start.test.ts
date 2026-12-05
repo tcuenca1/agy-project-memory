@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openMemoryDatabase } from '../src/core/db.js';
 import { ProjectMemoryRepository } from '../src/core/repository.js';
 import { runSessionStart } from '../src/hooks/session-start.js';
+import { runTrackWorkspace } from '../src/hooks/track-workspace.js';
 
 const tempDirs: string[] = [];
 
@@ -114,5 +115,36 @@ describe('Hook SessionStart', () => {
 
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({});
+  });
+
+  it('PreInvocation track-workspace actualiza el proyecto activo al cambiar de X a Y sin inyectar pasos', () => {
+    const dataDir = createTempDir('agy-mem-switch-data-');
+    const wsX = createTempDir('agy-mem-proj-x-');
+    const wsY = createTempDir('agy-mem-proj-y-');
+    const dbPath = path.join(dataDir, 'memory.sqlite');
+
+    // Abrir primero proyecto X y guardar memoria en X
+    runSessionStart({ workspacePaths: [wsX] }, { dbPath });
+    const db = openMemoryDatabase(dbPath);
+    const repo = new ProjectMemoryRepository(db);
+    const recX = repo.ensureWorkspace(wsX);
+    repo.createMemory({
+      workspaceId: recX.id,
+      kind: 'note',
+      title: 'Memoria de X',
+      content: 'Solo pertenece al proyecto X.',
+    });
+    db.close();
+
+    // Cambiar al proyecto Y vía PreInvocation (simula chat existente o cambio de ventana)
+    const trackOut = runTrackWorkspace({ workspacePaths: [wsY], invocationNum: 2 }, { dbPath });
+    expect(trackOut).toEqual({});
+
+    const db2 = openMemoryDatabase(dbPath);
+    const repo2 = new ProjectMemoryRepository(db2);
+    const active = repo2.getMostRecentWorkspace();
+    expect(active?.name).toBe(path.basename(wsY));
+    expect(repo2.listMemories(active!.id)).toHaveLength(0);
+    db2.close();
   });
 });

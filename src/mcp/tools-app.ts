@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ProjectMemoryRepository } from '../core/repository.js';
+import { resolveActiveWorkspaceFromHost } from './helpers.js';
 
 const APP_ONLY_META = { ui: { visibility: ['app'] } };
 
@@ -21,7 +22,8 @@ export function registerAppTools(server: McpServer, repo: ProjectMemoryRepositor
       _meta: APP_ONLY_META,
     },
     async (args) => {
-      const dashboard = repo.getDashboard(args.workspace_id);
+      const workspace = await resolveActiveWorkspaceFromHost(server, repo, args);
+      const dashboard = repo.getDashboard(workspace?.id);
       return {
         content: [{ type: 'text', text: 'ok' }],
         structuredContent: dashboard as unknown as Record<string, unknown>,

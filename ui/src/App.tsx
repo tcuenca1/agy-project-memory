@@ -71,6 +71,7 @@ function formatDate(iso: string): string {
 
 export function App(): React.ReactElement {
   const mcpAppRef = useRef<McpApp | null>(null);
+  const receivedToolResultRef = useRef(false);
   const [connected, setConnected] = useState(false);
   const [canAttachContext, setCanAttachContext] = useState(false);
 
@@ -160,6 +161,7 @@ export function App(): React.ReactElement {
       setLoading(false);
       const sc = result.structuredContent as ProjectDashboard | undefined;
       if (sc && 'workspaces' in sc) {
+        receivedToolResultRef.current = true;
         setDashboard(sc);
         syncProjectDrafts(sc);
         if (sc.initialQuery) {
@@ -185,12 +187,14 @@ export function App(): React.ReactElement {
         const caps = app.getHostCapabilities();
         setCanAttachContext(Boolean(caps?.updateModelContext));
 
-        // Si el host aún no envió structuredContent, cargar dashboard por defecto
-        const data = await app.callServerTool({ name: 'app_get_dashboard', arguments: {} });
-        const sc = data.structuredContent as ProjectDashboard | undefined;
-        if (sc && 'workspaces' in sc) {
-          setDashboard((prev) => prev ?? sc);
-          syncProjectDrafts(sc);
+        // Si el host aún no envió structuredContent vía ontoolresult, cargar dashboard del workspace activo
+        if (!receivedToolResultRef.current) {
+          const data = await app.callServerTool({ name: 'app_get_dashboard', arguments: {} });
+          const sc = data.structuredContent as ProjectDashboard | undefined;
+          if (!receivedToolResultRef.current && sc && 'workspaces' in sc) {
+            setDashboard(sc);
+            syncProjectDrafts(sc);
+          }
         }
       })
       .catch(() => {

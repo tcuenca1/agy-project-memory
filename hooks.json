@@ -6,6 +6,13 @@
         "command": "node ./dist/hooks/session-start.js",
         "timeout": 10
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./dist/hooks/track-workspace.js",
+        "timeout": 5
+      }
     ]
   }
 }

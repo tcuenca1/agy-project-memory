@@ -20,6 +20,7 @@ const targetDir =
 const REQUIRED_BUILD_FILES = [
   'dist/mcp/server.js',
   'dist/hooks/session-start.js',
+  'dist/hooks/track-workspace.js',
   'dist/ui/index.html',
 ];
 
@@ -63,33 +64,47 @@ if (dryRun) {
 
 fs.mkdirSync(path.dirname(targetDir), { recursive: true });
 
-if (fs.existsSync(targetDir)) {
-  const stat = fs.lstatSync(targetDir);
-  if (stat.isSymbolicLink()) {
-    fs.unlinkSync(targetDir);
-  } else {
-    fs.rmSync(targetDir, { recursive: true, force: true });
-  }
-}
-
 if (useSymlink) {
+  if (fs.existsSync(targetDir)) {
+    const stat = fs.lstatSync(targetDir);
+    if (stat.isSymbolicLink()) {
+      fs.unlinkSync(targetDir);
+    } else {
+      fs.rmSync(targetDir, { recursive: true, force: true });
+    }
+  }
   const type = process.platform === 'win32' ? 'junction' : 'dir';
   fs.symlinkSync(repoRoot, targetDir, type);
   log('Enlace creado correctamente.');
 } else {
+  if (fs.existsSync(targetDir) && fs.lstatSync(targetDir).isSymbolicLink()) {
+    fs.unlinkSync(targetDir);
+  }
   fs.mkdirSync(targetDir, { recursive: true });
+
+  const prevLockPath = path.join(targetDir, 'package-lock.json');
+  const nextLockPath = path.join(repoRoot, 'package-lock.json');
+  const prevLock = fs.existsSync(prevLockPath) ? fs.readFileSync(prevLockPath, 'utf8') : '';
+  const nextLock = fs.existsSync(nextLockPath) ? fs.readFileSync(nextLockPath, 'utf8') : '';
+  const needsNpmInstall =
+    !fs.existsSync(path.join(targetDir, 'node_modules')) || prevLock !== nextLock;
+
   for (const entry of COPY_ENTRIES) {
     const src = path.join(repoRoot, entry);
     if (!fs.existsSync(src)) continue;
     const dst = path.join(targetDir, entry);
-    fs.cpSync(src, dst, { recursive: true });
+    fs.cpSync(src, dst, { recursive: true, force: true });
   }
 
-  log('Instalando dependencias de producción en el directorio del plugin...');
-  execSync('npm install --omit=dev --no-audit --no-fund', {
-    cwd: targetDir,
-    stdio: 'inherit',
-  });
+  if (needsNpmInstall) {
+    log('Instalando dependencias de producción en el directorio del plugin...');
+    execSync('npm install --omit=dev --no-audit --no-fund', {
+      cwd: targetDir,
+      stdio: 'inherit',
+    });
+  } else {
+    log('Dependencias sin cambios; archivos del plugin actualizados in-place.');
+  }
 }
 
 log('Instalación completada. Antigravity descubrirá el plugin automáticamente.');

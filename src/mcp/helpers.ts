@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ProjectMemoryRepository } from '../core/repository.js';
 import type { WorkspaceRecord } from '../core/types.js';
 
@@ -32,6 +33,41 @@ export function resolveTargetWorkspace(
   }
 
   return repo.ensureWorkspace(process.cwd());
+}
+
+/**
+ * Resuelve el workspace activo para el panel visual (`open_memory_panel` y `app_get_dashboard`).
+ * Prioridad:
+ * 1. `workspace_id` o `workspace_path` explícitos.
+ * 2. MCP `roots/list` del host (si Antigravity expone las raíces del workspace activo).
+ * 3. Último workspace activo registrado por `SessionStart` o `PreInvocation`.
+ */
+export async function resolveActiveWorkspaceFromHost(
+  server: McpServer,
+  repo: ProjectMemoryRepository,
+  input?: { workspace_id?: string; workspace_path?: string },
+): Promise<WorkspaceRecord | null> {
+  if (input?.workspace_id?.trim() || input?.workspace_path?.trim()) {
+    return resolveTargetWorkspace(repo, input);
+  }
+
+  try {
+    const caps = server.server.getClientCapabilities();
+    if (caps?.roots) {
+      const { roots } = await server.server.listRoots();
+      const firstFileRoot = roots?.find((r) => r.uri?.startsWith('file://'));
+      if (firstFileRoot?.uri) {
+        const localPath = fileURLToPath(firstFileRoot.uri);
+        if (localPath) {
+          return repo.ensureWorkspace(localPath);
+        }
+      }
+    }
+  } catch {
+    // Si el host no responde roots/list, continuar al fallback de último workspace activo.
+  }
+
+  return repo.getMostRecentWorkspace();
 }
 
 export function loadAppHtml(): string {
