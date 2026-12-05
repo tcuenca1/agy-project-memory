@@ -1,12 +1,14 @@
-# agy-project-memory
+# Agy Project Memory
 
-![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6.svg?style=flat)
-![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.5-339933.svg?style=flat)
-![SQLite FTS5](https://img.shields.io/badge/SQLite-FTS5%20%2B%20WAL-003B57.svg?style=flat)
-![MCP Apps](https://img.shields.io/badge/Protocol-MCP%20%2B%20MCP%20Apps-6E56CF.svg?style=flat)
+[![Licencia: MIT](https://img.shields.io/badge/Licencia-MIT-blue.svg?style=flat)](./LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6.svg?style=flat)](https://www.typescriptlang.org/)
+[![Node.js >= 22.5](https://img.shields.io/badge/Node.js-%3E%3D22.5-339933.svg?style=flat)](https://nodejs.org/)
+[![SQLite FTS5](https://img.shields.io/badge/SQLite-FTS5%20%2B%20WAL-003B57.svg?style=flat)](https://www.sqlite.org/fts5.html)
+[![MCP Apps](https://img.shields.io/badge/MCP%20Apps-SEP--1865-6E56CF.svg?style=flat)](https://github.com/modelcontextprotocol/ext-apps)
 
-Plugin open-source para **Antigravity** que elimina el aislamiento entre chats de un mismo proyecto. Combina un hook `SessionStart`, un servidor MCP respaldado por SQLite nativo (`node:sqlite`) con búsqueda full-text FTS5 y una **MCP App** interactiva en el panel lateral (`aux_pane`) para compartir decisiones, tareas y entregas entre sesiones.
+Plugin open-source para **Antigravity** que elimina el aislamiento entre chats de un mismo proyecto. Combina hooks (`SessionStart` y `PreInvocation`), un servidor MCP respaldado por SQLite nativo (`node:sqlite`) con búsqueda full-text FTS5 y una **MCP App** interactiva en el panel lateral (`aux_pane`) para compartir decisiones, tareas y entregas entre sesiones.
+
+---
 
 ## Características principales
 
@@ -16,7 +18,9 @@ Plugin open-source para **Antigravity** que elimina el aislamiento entre chats d
 - **Panel visual en tiempo real (`aux_pane` y `global`):** MCP App autocontenida (React + `vite-plugin-singlefile`) con soporte dinámico de tema claro/oscuro para buscar, fijar, editar o eliminar recuerdos, tareas y entregas, además de adjuntar recuerdos al próximo prompt.
 - **Regla y skill integradas:** `rules/AGENTS.md` y `skills/project-memory/SKILL.md` guían automáticamente a cualquier chat para consultar la memoria antes de asumir detalles y registrar handoffs al concluir un bloque de trabajo.
 
-## Arquitectura y cómo funciona
+---
+
+## Arquitectura
 
 ### Capas del sistema
 
@@ -40,7 +44,9 @@ Plugin open-source para **Antigravity** que elimina el aislamiento entre chats d
 | `search_memory` | Búsqueda full-text FTS5 con ranking BM25, *snippets* y filtro por tipo. |
 | `open_memory_panel` | Abre o refresca el panel visual **Memoria de Proyecto** en el panel lateral (`aux_pane`). |
 
-## Requisitos y puesta en marcha
+---
+
+## Puesta en marcha
 
 ### Requisitos
 
@@ -48,7 +54,7 @@ Plugin open-source para **Antigravity** que elimina el aislamiento entre chats d
 - **npm** (incluido con Node.js).
 - **Antigravity** instalado en el equipo.
 
-### Instalación y compilación
+### Instalación y ejecución
 
 ```bash
 git clone https://github.com/tcuenca1/agy-project-memory.git
@@ -93,6 +99,8 @@ npm test
 | `AGY_MEMORY_MAX_INJECT_CHARS` | Límite máximo de caracteres del `systemMessage` inyectado en `SessionStart` (por defecto `3200`). |
 | `AGY_MEMORY_APP_HTML` | Ruta a un `index.html` alternativo para iterar la interfaz de la MCP App sin recompilar el servidor. |
 
+---
+
 ## Estructura del proyecto
 
 ```text
@@ -112,8 +120,10 @@ agy-project-memory/
 └── tests/                       # Pruebas de DB, FTS5, hook E2E y MCP
 ```
 
+---
+
 ## Licencia y autoría
 
-Distribuido bajo licencia **MIT**. Consulta [LICENSE](LICENSE) para más detalles.
+Distribuido bajo licencia **MIT**. Consulta el archivo [LICENSE](./LICENSE) para más detalles.
 
-Desarrollado por **Terry Cuenca (`@tcuenca1`)**.
+Desarrollado por **Terry Cuenca** ([@tcuenca1](https://github.com/tcuenca1)).
