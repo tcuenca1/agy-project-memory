@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const CURRENT_SCHEMA_VERSION = 1;
+const CURRENT_SCHEMA_VERSION = 2;
 
 const SCHEMA_V1_SQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -125,6 +125,15 @@ CREATE TRIGGER IF NOT EXISTS handoffs_au AFTER UPDATE ON session_handoffs BEGIN
 END;
 `;
 
+const SCHEMA_V2_SQL = `
+CREATE TABLE IF NOT EXISTS conversation_sync (
+  conversation_id TEXT NOT NULL,
+  workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  last_synced_at  TEXT NOT NULL,
+  PRIMARY KEY (conversation_id, workspace_id)
+);
+`;
+
 export function openMemoryDatabase(dbPath: string): DatabaseSync {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -157,7 +166,12 @@ function applyMigrations(db: DatabaseSync): void {
   if (version < CURRENT_SCHEMA_VERSION) {
     db.exec('BEGIN IMMEDIATE;');
     try {
-      db.exec(SCHEMA_V1_SQL);
+      if (version < 1) {
+        db.exec(SCHEMA_V1_SQL);
+      }
+      if (version < 2) {
+        db.exec(SCHEMA_V2_SQL);
+      }
       db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(
         CURRENT_SCHEMA_VERSION,
         new Date().toISOString(),

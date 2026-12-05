@@ -193,6 +193,73 @@ export class ProjectMemoryRepository {
       .run(nowIso(), workspaceId);
   }
 
+  private markWorkspaceModified(workspaceId: string, timestamp = nowIso()): void {
+    this.db
+      .prepare('UPDATE workspaces SET updated_at = ?, last_accessed_at = ? WHERE id = ?')
+      .run(timestamp, timestamp, workspaceId);
+  }
+
+  getConversationSync(conversationId: string, workspaceId: string): string | null {
+    const row = this.db
+      .prepare(
+        'SELECT last_synced_at FROM conversation_sync WHERE conversation_id = ? AND workspace_id = ?',
+      )
+      .get(conversationId, workspaceId) as { last_synced_at: string } | undefined;
+    return row?.last_synced_at ?? null;
+  }
+
+  upsertConversationSync(conversationId: string, workspaceId: string, syncedAt = nowIso()): void {
+    this.db
+      .prepare(
+        `INSERT INTO conversation_sync (conversation_id, workspace_id, last_synced_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(conversation_id, workspace_id) DO UPDATE SET last_synced_at = excluded.last_synced_at`,
+      )
+      .run(conversationId, workspaceId, syncedAt);
+  }
+
+  getWorkspaceDeltaSince(
+    workspaceId: string,
+    sinceIso: string,
+  ): {
+    memories: MemoryRecord[];
+    tasks: TaskRecord[];
+    handoffs: SessionHandoffRecord[];
+  } {
+    const memRows = this.db
+      .prepare(
+        `SELECT * FROM memories
+         WHERE workspace_id = ? AND updated_at > ? AND status != 'archived'
+         ORDER BY pinned DESC, updated_at DESC
+         LIMIT 10`,
+      )
+      .all(workspaceId, sinceIso) as Record<string, unknown>[];
+
+    const taskRows = this.db
+      .prepare(
+        `SELECT * FROM tasks
+         WHERE workspace_id = ? AND updated_at > ?
+         ORDER BY updated_at DESC
+         LIMIT 10`,
+      )
+      .all(workspaceId, sinceIso) as Record<string, unknown>[];
+
+    const handoffRows = this.db
+      .prepare(
+        `SELECT * FROM session_handoffs
+         WHERE workspace_id = ? AND created_at > ?
+         ORDER BY created_at DESC
+         LIMIT 5`,
+      )
+      .all(workspaceId, sinceIso) as Record<string, unknown>[];
+
+    return {
+      memories: memRows.map(mapMemory),
+      tasks: taskRows.map(mapTask),
+      handoffs: handoffRows.map(mapHandoff),
+    };
+  }
+
   updateWorkspaceState(
     workspaceId: string,
     patch: {
@@ -329,7 +396,7 @@ export class ProjectMemoryRepository {
         id,
       );
 
-    this.touchWorkspace(existing.workspaceId);
+    this.markWorkspaceModified(existing.workspaceId, now);
     return this.getMemoryById(id)!;
   }
 
@@ -346,7 +413,7 @@ export class ProjectMemoryRepository {
     const existing = this.getMemoryById(id);
     if (!existing) return false;
     const result = this.db.prepare('DELETE FROM memories WHERE id = ?').run(id);
-    this.touchWorkspace(existing.workspaceId);
+    this.markWorkspaceModified(existing.workspaceId);
     return Number(result.changes) > 0;
   }
 
@@ -421,7 +488,7 @@ export class ProjectMemoryRepository {
         now,
       );
 
-    this.touchWorkspace(input.workspaceId);
+    this.markWorkspaceModified(input.workspaceId, now);
     return this.getTaskById(id)!;
   }
 
@@ -464,7 +531,7 @@ export class ProjectMemoryRepository {
         id,
       );
 
-    this.touchWorkspace(existing.workspaceId);
+    this.markWorkspaceModified(existing.workspaceId, now);
     return this.getTaskById(id)!;
   }
 
@@ -472,7 +539,7 @@ export class ProjectMemoryRepository {
     const existing = this.getTaskById(id);
     if (!existing) return false;
     const result = this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
-    this.touchWorkspace(existing.workspaceId);
+    this.markWorkspaceModified(existing.workspaceId);
     return Number(result.changes) > 0;
   }
 
@@ -574,7 +641,7 @@ export class ProjectMemoryRepository {
     const existing = this.getHandoffById(id);
     if (!existing) return false;
     const result = this.db.prepare('DELETE FROM session_handoffs WHERE id = ?').run(id);
-    this.touchWorkspace(existing.workspaceId);
+    this.markWorkspaceModified(existing.workspaceId);
     return Number(result.changes) > 0;
   }
 

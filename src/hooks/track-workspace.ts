@@ -1,4 +1,5 @@
 import { openMemoryDatabase } from '../core/db.js';
+import { formatDeltaUpdateMessage } from '../core/formatter.js';
 import { resolveDbPath, resolveWorkspace } from '../core/paths.js';
 import { ProjectMemoryRepository } from '../core/repository.js';
 
@@ -10,16 +11,25 @@ export interface PreInvocationHookInput {
   hookEventName?: string;
 }
 
+export interface PreInvocationHookOutput {
+  injectSteps?: Array<{
+    systemMessage: {
+      systemMessage: string;
+    };
+  }>;
+}
+
 /**
- * Hook ligero de `PreInvocation` (cero tokens inyectados):
- * actualiza `last_accessed_at` únicamente cuando el usuario cambia a otro workspace,
- * garantizando que el panel lateral (`aux_pane`) siempre muestre el proyecto activo
- * aunque el chat ya estuviera abierto de antes.
+ * Hook ligero de `PreInvocation`:
+ * 1. Actualiza `last_accessed_at` cuando el usuario cambia a otro workspace (para el panel lateral).
+ * 2. Sincronización por delta entre chats paralelos:
+ *    - Si ningún otro chat modificó la memoria desde el último turno de esta conversación -> `{}` (0 tokens).
+ *    - Si `workspaces.updated_at` avanzó -> inyecta un bloque delta compacto solo con lo nuevo.
  */
 export function runTrackWorkspace(
   payload: PreInvocationHookInput,
-  options?: { dbPath?: string },
-): Record<string, never> {
+  options?: { dbPath?: string; maxDeltaChars?: number },
+): PreInvocationHookOutput {
   const targetPath = payload.workspacePaths?.find((p) => p.trim().length > 0) || payload.cwd;
   if (!targetPath) {
     return {};
@@ -31,10 +41,41 @@ export function runTrackWorkspace(
   try {
     const repo = new ProjectMemoryRepository(db);
     const currentMostRecent = repo.getMostRecentWorkspace();
-    if (!currentMostRecent || currentMostRecent.id !== resolved.id) {
-      repo.ensureWorkspace(targetPath);
+    const workspace =
+      !currentMostRecent || currentMostRecent.id !== resolved.id
+        ? repo.ensureWorkspace(targetPath)
+        : currentMostRecent;
+
+    const convId = payload.conversationId?.trim();
+    if (!convId) {
+      return {};
     }
-    return {};
+
+    const lastSyncedAt = repo.getConversationSync(convId, workspace.id);
+    if (!lastSyncedAt) {
+      // Primera vez que este chat pasa por PreInvocation (ej. chat previo al plugin):
+      // registrar marca de sincronización para recibir deltas a partir de aquí sin duplicar SessionStart.
+      repo.upsertConversationSync(convId, workspace.id, workspace.updatedAt);
+      return {};
+    }
+
+    if (workspace.updatedAt <= lastSyncedAt) {
+      return {};
+    }
+
+    const delta = repo.getWorkspaceDeltaSince(workspace.id, lastSyncedAt);
+    const deltaMessage = formatDeltaUpdateMessage(workspace, delta, options?.maxDeltaChars);
+    repo.upsertConversationSync(convId, workspace.id, workspace.updatedAt);
+
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: deltaMessage,
+          },
+        },
+      ],
+    };
   } finally {
     db.close();
   }
@@ -52,12 +93,13 @@ async function main(): Promise<void> {
   try {
     const raw = await readStdin();
     const payload: PreInvocationHookInput = raw.trim() ? JSON.parse(raw) : {};
-    runTrackWorkspace(payload);
+    const output = runTrackWorkspace(payload);
+    process.stdout.write(`${JSON.stringify(output)}\n`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     process.stderr.write(`[agy-project-memory] PreInvocation track-workspace error: ${msg}\n`);
+    process.stdout.write('{}\n');
   }
-  process.stdout.write('{}\n');
 }
 
 const isDirectExecution =

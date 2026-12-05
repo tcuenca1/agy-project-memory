@@ -147,4 +147,51 @@ describe('Hook SessionStart', () => {
     expect(repo2.listMemories(active!.id)).toHaveLength(0);
     db2.close();
   });
+
+  it('PreInvocation inyecta delta en vivo en Chat A cuando Chat B modifica la memoria, y 0 tokens si no hay cambios', async () => {
+    const dataDir = createTempDir('agy-mem-delta-data-');
+    const wsDir = createTempDir('agy-mem-delta-ws-');
+    const dbPath = path.join(dataDir, 'memory.sqlite');
+
+    // 1. Chat A inicia sesión
+    runSessionStart({ workspacePaths: [wsDir], conversationId: 'chat-A' }, { dbPath });
+
+    // 2. Sin cambios externos -> PreInvocation devuelve {} (0 tokens)
+    const noChange = runTrackWorkspace({ workspacePaths: [wsDir], conversationId: 'chat-A' }, { dbPath });
+    expect(noChange).toEqual({});
+
+    // Esperar 5ms para garantizar timestamp estrictamente posterior
+    await new Promise((r) => setTimeout(r, 5));
+
+    // 3. Chat B (o el usuario desde la UI) guarda una decisión y una tarea
+    const db = openMemoryDatabase(dbPath);
+    const repo = new ProjectMemoryRepository(db);
+    const ws = repo.ensureWorkspace(wsDir);
+    repo.createMemory({
+      workspaceId: ws.id,
+      kind: 'decision',
+      title: 'Cambiar puerto API a 4000',
+      content: 'El servidor backend ahora escucha en el puerto 4000.',
+      pinned: true,
+    });
+    repo.createTask({
+      workspaceId: ws.id,
+      title: 'Actualizar proxy en frontend',
+      status: 'todo',
+      priority: 'high',
+    });
+    db.close();
+
+    // 4. Siguiente turno de Chat A recibe el delta automáticamente
+    const withDelta = runTrackWorkspace({ workspacePaths: [wsDir], conversationId: 'chat-A' }, { dbPath });
+    expect(withDelta.injectSteps).toHaveLength(1);
+    const msg = withDelta.injectSteps![0].systemMessage.systemMessage;
+    expect(msg).toContain('[Actualización de Memoria');
+    expect(msg).toContain('Cambiar puerto API a 4000');
+    expect(msg).toContain('Actualizar proxy en frontend');
+
+    // 5. Turno posterior sin nuevos cambios vuelve a devolver {} (sin duplicar)
+    const afterSync = runTrackWorkspace({ workspacePaths: [wsDir], conversationId: 'chat-A' }, { dbPath });
+    expect(afterSync).toEqual({});
+  });
 });

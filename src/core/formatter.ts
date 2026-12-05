@@ -156,3 +156,76 @@ export function formatSessionStartMessage(
   const budget = Math.max(200, maxChars - truncationSuffix.length);
   return `${fullText.slice(0, budget).trimEnd()}${truncationSuffix}`;
 }
+
+/**
+ * Formatea un bloque delta ultracompacto para `PreInvocation` cuando otro chat
+ * (o el usuario desde la UI) modificó la memoria del proyecto desde el último turno.
+ */
+export function formatDeltaUpdateMessage(
+  workspace: WorkspaceRecord,
+  delta: {
+    memories: MemoryRecord[];
+    tasks: TaskRecord[];
+    handoffs: SessionHandoffRecord[];
+  },
+  maxChars = 1500,
+): string {
+  const sections: string[] = [
+    `[Actualización de Memoria · ${workspace.name} | workspace_path: ${workspace.path}]`,
+  ];
+
+  const hasSpecificItems =
+    delta.memories.length > 0 || delta.tasks.length > 0 || delta.handoffs.length > 0;
+
+  if (!hasSpecificItems) {
+    const stateLines: string[] = [];
+    if (workspace.currentFocus) {
+      stateLines.push(`- **Foco actual:** ${clip(workspace.currentFocus, 200)}`);
+    }
+    if (workspace.summary) {
+      stateLines.push(`- **Resumen:** ${clip(workspace.summary, 220)}`);
+    }
+    if (stateLines.length > 0) {
+      sections.push(stateLines.join('\n'));
+    } else {
+      sections.push('El estado o los registros de este proyecto fueron modificados en otro chat o desde el panel lateral.');
+    }
+  } else {
+    if (workspace.currentFocus) {
+      sections.push(`- **Foco actual:** ${clip(workspace.currentFocus, 180)}`);
+    }
+
+    if (delta.memories.length > 0) {
+      const lines = ['**Decisiones/recuerdos nuevos o actualizados:**'];
+      for (const mem of delta.memories.slice(0, 5)) {
+        const pin = mem.pinned ? '📌 ' : '';
+        lines.push(`- ${pin}[${KIND_LABELS[mem.kind]}] **${clip(mem.title, 80)}**: ${clip(mem.content, 130)}`);
+      }
+      sections.push(lines.join('\n'));
+    }
+
+    if (delta.tasks.length > 0) {
+      const lines = ['**Tareas actualizadas:**'];
+      for (const t of delta.tasks.slice(0, 5)) {
+        lines.push(`- ${TASK_STATUS_ICONS[t.status]} ${clip(t.title, 90)} (${t.status})`);
+      }
+      sections.push(lines.join('\n'));
+    }
+
+    if (delta.handoffs.length > 0) {
+      const lines = ['**Nuevas entregas de otros chats:**'];
+      for (const h of delta.handoffs.slice(0, 3)) {
+        lines.push(`- **${clip(h.title, 80)}**: ${clip(h.summary, 140)}`);
+      }
+      sections.push(lines.join('\n'));
+    }
+  }
+
+  const fullText = sections.join('\n\n');
+  if (fullText.length <= maxChars) {
+    return fullText;
+  }
+
+  const suffix = '\n… (usa `get_project_context` para ver el detalle completo)';
+  return `${fullText.slice(0, Math.max(150, maxChars - suffix.length)).trimEnd()}${suffix}`;
+}
