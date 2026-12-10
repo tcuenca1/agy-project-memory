@@ -1,5 +1,6 @@
 import type {
   MemoryRecord,
+  RecentActivityRecord,
   SessionHandoffRecord,
   TaskRecord,
   WorkspaceRecord,
@@ -47,12 +48,13 @@ export function formatSessionStartMessage(
   memories: MemoryRecord[],
   tasks: TaskRecord[],
   handoffs: SessionHandoffRecord[],
-  options?: FormatContextOptions,
+  options?: FormatContextOptions & { recentActivity?: RecentActivityRecord[] },
 ): string {
   const maxChars = options?.maxChars ?? 3200;
   const maxDecisions = options?.maxDecisions ?? 6;
   const maxTasks = options?.maxTasks ?? 8;
   const maxHandoffs = options?.maxHandoffs ?? 3;
+  const recentActivity = options?.recentActivity ?? [];
 
   const activeMemories = memories.filter((m) => m.status === 'active');
   const activeTasks = tasks.filter((t) => t.status !== 'done');
@@ -63,7 +65,8 @@ export function formatSessionStartMessage(
     workspace.techStack.length === 0 &&
     activeMemories.length === 0 &&
     activeTasks.length === 0 &&
-    handoffs.length === 0;
+    handoffs.length === 0 &&
+    recentActivity.length === 0;
 
   const header = `[Memoria de Proyecto · ${workspace.name} | workspace_path: ${workspace.path}]`;
 
@@ -143,6 +146,14 @@ export function formatSessionStartMessage(
     sections.push(lines.join('\n'));
   }
 
+  // 5. Actividad reciente sin handoff (< 24h)
+  if (recentActivity.length > 0) {
+    const uniqueFiles = [...new Set(recentActivity.map((a) => a.filePath))];
+    const shown = uniqueFiles.slice(0, 8).join(', ');
+    const extra = uniqueFiles.length > 8 ? ` (+${uniqueFiles.length - 8} más)` : '';
+    sections.push(`**Archivos modificados recientemente en otros chats:** ${shown}${extra}`);
+  }
+
   const footer =
     'Usa `search_memory` para consultar detalles históricos y registra decisiones o entregas con `save_decision`, `update_project_state` y `log_session_handoff`.';
   sections.push(footer);
@@ -167,6 +178,7 @@ export function formatDeltaUpdateMessage(
     memories: MemoryRecord[];
     tasks: TaskRecord[];
     handoffs: SessionHandoffRecord[];
+    recentActivity?: RecentActivityRecord[];
   },
   maxChars = 1500,
 ): string {
@@ -174,8 +186,12 @@ export function formatDeltaUpdateMessage(
     `[Actualización de Memoria · ${workspace.name} | workspace_path: ${workspace.path}]`,
   ];
 
+  const recentActivity = delta.recentActivity ?? [];
   const hasSpecificItems =
-    delta.memories.length > 0 || delta.tasks.length > 0 || delta.handoffs.length > 0;
+    delta.memories.length > 0 ||
+    delta.tasks.length > 0 ||
+    delta.handoffs.length > 0 ||
+    recentActivity.length > 0;
 
   if (!hasSpecificItems) {
     const stateLines: string[] = [];
@@ -218,6 +234,13 @@ export function formatDeltaUpdateMessage(
         lines.push(`- **${clip(h.title, 80)}**: ${clip(h.summary, 140)}`);
       }
       sections.push(lines.join('\n'));
+    }
+
+    if (recentActivity.length > 0) {
+      const uniqueFiles = [...new Set(recentActivity.map((a) => a.filePath))];
+      const shown = uniqueFiles.slice(0, 8).join(', ');
+      const extra = uniqueFiles.length > 8 ? ` (+${uniqueFiles.length - 8} más)` : '';
+      sections.push(`**Actividad reciente en otros chats:** editó ${shown}${extra}`);
     }
   }
 

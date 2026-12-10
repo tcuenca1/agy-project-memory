@@ -90,3 +90,26 @@ export interface ProjectDashboard {
   handoffs: SessionHandoffRecord[];
   stats: WorkspaceStats;
 }
+
+export type ActivityAction = 'write' | 'edit';
+
+export interface RecentActivityRecord {
+  workspaceId: string;
+  conversationId: string;
+  filePath: string;
+  action: ActivityAction;
+  touchedAt: string;
+}
+
+export interface CompactMemoryOptions {
+  doneTaskMaxAgeDays?: number;
+  keepRecentHandoffs?: number;
+  activityMaxAgeHours?: number;
+}
+
+export interface CompactMemoryResult {
+  purgedActivity: number;
+  deletedDoneTasks: number;
+  consolidatedHandoffs: number;
+  createdMilestoneId: string | null;
+}

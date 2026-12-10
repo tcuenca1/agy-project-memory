@@ -13,6 +13,25 @@
         "command": "node ./dist/hooks/track-workspace.js",
         "timeout": 5
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/hooks/post-tool-use.js",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./dist/hooks/stop.js",
+        "timeout": 5
+      }
     ]
   }
 }

@@ -44,6 +44,10 @@ export function runSessionStart(
     const memories = repo.listMemories(workspace.id, { status: 'active', limit: 30 });
     const tasks = repo.listTasks(workspace.id, { includeDone: false, limit: 20 });
     const handoffs = repo.listHandoffs(workspace.id, 5);
+    const recentActivity = repo.listRecentActivity(workspace.id, {
+      excludeConversationId: payload.conversationId?.trim(),
+      limit: 10,
+    });
 
     if (payload.conversationId?.trim()) {
       repo.upsertConversationSync(payload.conversationId.trim(), workspace.id, workspace.updatedAt);
@@ -51,6 +55,7 @@ export function runSessionStart(
 
     const message = formatSessionStartMessage(workspace, memories, tasks, handoffs, {
       maxChars: options?.maxChars,
+      recentActivity,
     });
 
     if (!message.trim()) {

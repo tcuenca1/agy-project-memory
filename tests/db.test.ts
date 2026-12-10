@@ -134,4 +134,81 @@ describe('SQLite Core & Aislamiento por Workspace', () => {
 
     db.close();
   });
+
+  it('deduplica recent_activity, aplica límite máximo y purga al registrar un handoff', () => {
+    const db = openMemoryDatabase(':memory:');
+    const repo = new ProjectMemoryRepository(db);
+    const ws = repo.ensureWorkspace('/tmp/proyecto-activity');
+
+    repo.recordFileActivity({ workspaceId: ws.id, conversationId: 'conv-a', filePath: 'src/a.ts', action: 'edit' });
+    repo.recordFileActivity({ workspaceId: ws.id, conversationId: 'conv-a', filePath: 'src/a.ts', action: 'write' });
+    repo.recordFileActivity({ workspaceId: ws.id, conversationId: 'conv-a', filePath: 'src/b.ts', action: 'edit' });
+
+    expect(repo.getConversationActivityFiles(ws.id, 'conv-a')).toHaveLength(2);
+
+    // Al registrar un handoff con esa conversación, se limpia su actividad cruda
+    repo.createHandoff({
+      workspaceId: ws.id,
+      conversationId: 'conv-a',
+      title: 'Cambios en a y b',
+      summary: 'Refactor completado.',
+    });
+    expect(repo.getConversationActivityFiles(ws.id, 'conv-a')).toHaveLength(0);
+
+    db.close();
+  });
+
+  it('compactWorkspace purga actividad expirada, elimina tareas done viejas y consolida handoffs antiguos en un milestone', () => {
+    const db = openMemoryDatabase(':memory:');
+    const repo = new ProjectMemoryRepository(db);
+    const ws = repo.ensureWorkspace('/tmp/proyecto-compact');
+
+    // Insertar una tarea done antigua (> 14d), una done reciente y una todo
+    const oldTaskDate = new Date(Date.now() - 20 * 86400 * 1000).toISOString();
+    const oldTask = repo.createTask({ workspaceId: ws.id, title: 'Vieja done', status: 'done' });
+    db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(oldTaskDate, oldTask.id);
+    const recentDone = repo.createTask({ workspaceId: ws.id, title: 'Reciente done', status: 'done' });
+    const openTask = repo.createTask({ workspaceId: ws.id, title: 'Abierta', status: 'todo' });
+
+    // Crear 7 handoffs con timestamps crecientes
+    for (let i = 1; i <= 7; i++) {
+      const h = repo.createHandoff({
+        workspaceId: ws.id,
+        title: `Entrega ${i}`,
+        summary: `Resumen de entrega ${i}.`,
+        filesTouched: [`src/f${i}.ts`],
+      });
+      const ts = new Date(Date.now() - (10 - i) * 3600 * 1000).toISOString();
+      db.prepare('UPDATE session_handoffs SET created_at = ? WHERE id = ?').run(ts, h.id);
+    }
+
+    // Insertar actividad antigua (> 24h) después de los handoffs (ya que createHandoff auto-poda > 24h)
+    const oldActivityDate = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+    db.prepare(
+      'INSERT INTO recent_activity (workspace_id, conversation_id, file_path, action, touched_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(ws.id, 'conv-old', 'src/old.ts', 'edit', oldActivityDate);
+
+    const res = repo.compactWorkspace(ws.id, {
+      doneTaskMaxAgeDays: 14,
+      keepRecentHandoffs: 5,
+      activityMaxAgeHours: 24,
+    });
+
+    expect(res.purgedActivity).toBe(1);
+    expect(res.deletedDoneTasks).toBe(1);
+    expect(res.consolidatedHandoffs).toBe(2);
+    expect(res.createdMilestoneId).toMatch(/^mem_/);
+
+    expect(repo.getTaskById(oldTask.id)).toBeNull();
+    expect(repo.getTaskById(recentDone.id)).not.toBeNull();
+    expect(repo.getTaskById(openTask.id)).not.toBeNull();
+    expect(repo.listHandoffs(ws.id, 20)).toHaveLength(5);
+
+    const milestone = repo.getMemoryById(res.createdMilestoneId!)!;
+    expect(milestone.kind).toBe('milestone');
+    expect(milestone.content).toContain('Entrega 1');
+    expect(milestone.content).toContain('Entrega 2');
+
+    db.close();
+  });
 });

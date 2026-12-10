@@ -113,6 +113,19 @@ describe('Servidor MCP y Herramientas Modelo/App', () => {
     });
     expect((delRes.structuredContent as { deleted: boolean }).deleted).toBe(true);
 
+    // 6. Herramientas de compactación (modelo + app-only)
+    const compactModelRes = await client.callTool({
+      name: 'compact_memory',
+      arguments: { workspace_path: wsPath },
+    });
+    expect((compactModelRes.structuredContent as { result: { consolidatedHandoffs: number } }).result.consolidatedHandoffs).toBe(0);
+
+    const compactAppRes = await client.callTool({
+      name: 'app_compact_memory',
+      arguments: { workspace_id: savedMem.workspaceId },
+    });
+    expect((compactAppRes.structuredContent as { result: { purgedActivity: number } }).result.purgedActivity).toBe(0);
+
     await client.close();
     await server.close();
     db.close();

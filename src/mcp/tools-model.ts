@@ -366,4 +366,66 @@ export function registerModelTools(server: McpServer, repo: ProjectMemoryReposit
       };
     },
   );
+
+  // 8. Compactar e higienizar la memoria del proyecto
+  server.registerTool(
+    'compact_memory',
+    {
+      title: 'Compactar memoria del proyecto',
+      description:
+        'Limpia actividad expirada (>24h), elimina tareas completadas antiguas (>14 días) y consolida entregas antiguas en un único hito (milestone) conservando las últimas 5 intactas.',
+      inputSchema: {
+        workspace_path: z.string().optional().describe('Ruta del proyecto actual.'),
+        workspace_id: z.string().optional().describe('ID del workspace.'),
+        done_task_max_age_days: z
+          .number()
+          .int()
+          .min(1)
+          .max(365)
+          .optional()
+          .describe('Antigüedad en días para purgar tareas done (por defecto 14).'),
+        keep_recent_handoffs: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Cantidad de entregas recientes a conservar intactas (por defecto 5).'),
+        activity_max_age_hours: z
+          .number()
+          .int()
+          .min(1)
+          .max(168)
+          .optional()
+          .describe('Antigüedad en horas para purgar actividad reciente (por defecto 24).'),
+      },
+    },
+    async (args) => {
+      const workspace = resolveTargetWorkspace(repo, args);
+      const result = repo.compactWorkspace(workspace.id, {
+        doneTaskMaxAgeDays: args.done_task_max_age_days,
+        keepRecentHandoffs: args.keep_recent_handoffs,
+        activityMaxAgeHours: args.activity_max_age_hours,
+      });
+
+      const nothingToClean =
+        result.purgedActivity === 0 &&
+        result.deletedDoneTasks === 0 &&
+        result.consolidatedHandoffs === 0;
+
+      const text = nothingToClean
+        ? `La memoria de **${workspace.name}** ya está compacta (no había elementos antiguos por limpiar).`
+        : [
+            `Memoria compactada para **${workspace.name}**:`,
+            `- Actividad expirada purgada: ${result.purgedActivity}`,
+            `- Tareas completadas antiguas eliminadas: ${result.deletedDoneTasks}`,
+            `- Entregas consolidadas en hito: ${result.consolidatedHandoffs}${result.createdMilestoneId ? ` (${result.createdMilestoneId})` : ''}`,
+          ].join('\n');
+
+      return {
+        content: [{ type: 'text', text }],
+        structuredContent: { workspace, result } as Record<string, unknown>,
+      };
+    },
+  );
 }

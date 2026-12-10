@@ -21,6 +21,8 @@ const REQUIRED_BUILD_FILES = [
   'dist/mcp/server.js',
   'dist/hooks/session-start.js',
   'dist/hooks/track-workspace.js',
+  'dist/hooks/post-tool-use.js',
+  'dist/hooks/stop.js',
   'dist/ui/index.html',
 ];
 

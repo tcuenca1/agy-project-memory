@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 
 const SCHEMA_V1_SQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -134,6 +134,20 @@ CREATE TABLE IF NOT EXISTS conversation_sync (
 );
 `;
 
+const SCHEMA_V3_SQL = `
+CREATE TABLE IF NOT EXISTS recent_activity (
+  workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL,
+  file_path       TEXT NOT NULL,
+  action          TEXT NOT NULL CHECK (action IN ('write', 'edit')),
+  touched_at      TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, conversation_id, file_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_recent_activity_workspace_time
+  ON recent_activity(workspace_id, touched_at DESC);
+`;
+
 export function openMemoryDatabase(dbPath: string): DatabaseSync {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -171,6 +185,9 @@ function applyMigrations(db: DatabaseSync): void {
       }
       if (version < 2) {
         db.exec(SCHEMA_V2_SQL);
+      }
+      if (version < 3) {
+        db.exec(SCHEMA_V3_SQL);
       }
       db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(
         CURRENT_SCHEMA_VERSION,

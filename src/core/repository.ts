@@ -2,10 +2,14 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { resolveWorkspace } from './paths.js';
 import type {
+  ActivityAction,
+  CompactMemoryOptions,
+  CompactMemoryResult,
   MemoryKind,
   MemoryRecord,
   MemoryStatus,
   ProjectDashboard,
+  RecentActivityRecord,
   SearchHit,
   SessionHandoffRecord,
   TaskPriority,
@@ -133,6 +137,16 @@ function mapHandoff(row: Record<string, unknown>): SessionHandoffRecord {
   };
 }
 
+function mapRecentActivity(row: Record<string, unknown>): RecentActivityRecord {
+  return {
+    workspaceId: String(row.workspace_id),
+    conversationId: String(row.conversation_id),
+    filePath: String(row.file_path),
+    action: String(row.action) as ActivityAction,
+    touchedAt: String(row.touched_at),
+  };
+}
+
 export class ProjectMemoryRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -221,10 +235,12 @@ export class ProjectMemoryRepository {
   getWorkspaceDeltaSince(
     workspaceId: string,
     sinceIso: string,
+    excludeConversationId?: string,
   ): {
     memories: MemoryRecord[];
     tasks: TaskRecord[];
     handoffs: SessionHandoffRecord[];
+    recentActivity: RecentActivityRecord[];
   } {
     const memRows = this.db
       .prepare(
@@ -253,10 +269,242 @@ export class ProjectMemoryRepository {
       )
       .all(workspaceId, sinceIso) as Record<string, unknown>[];
 
+    const recentActivity = this.listRecentActivity(workspaceId, {
+      excludeConversationId,
+      sinceIso,
+      limit: 12,
+    });
+
     return {
       memories: memRows.map(mapMemory),
       tasks: taskRows.map(mapTask),
       handoffs: handoffRows.map(mapHandoff),
+      recentActivity,
+    };
+  }
+
+  recordFileActivity(input: {
+    workspaceId: string;
+    conversationId: string;
+    filePath: string;
+    action: ActivityAction;
+    touchedAt?: string;
+    maxAgeHours?: number;
+    maxEntries?: number;
+  }): RecentActivityRecord {
+    const now = input.touchedAt ?? nowIso();
+    const cleanFile = input.filePath.replace(/\\/g, '/').trim();
+    const maxAgeHours = input.maxAgeHours ?? 24;
+    const maxEntries = input.maxEntries ?? 20;
+    const cutoffIso = new Date(Date.now() - maxAgeHours * 3600 * 1000).toISOString();
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO recent_activity (workspace_id, conversation_id, file_path, action, touched_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(workspace_id, conversation_id, file_path)
+           DO UPDATE SET action = excluded.action, touched_at = excluded.touched_at`,
+        )
+        .run(input.workspaceId, input.conversationId, cleanFile, input.action, now);
+
+      // Auto-poda por antigüedad (> 24h)
+      this.db
+        .prepare('DELETE FROM recent_activity WHERE workspace_id = ? AND touched_at < ?')
+        .run(input.workspaceId, cutoffIso);
+
+      // Mantener como máximo las N entradas más recientes por workspace
+      this.db
+        .prepare(
+          `DELETE FROM recent_activity
+           WHERE workspace_id = ?
+             AND rowid NOT IN (
+               SELECT rowid FROM recent_activity
+               WHERE workspace_id = ?
+               ORDER BY touched_at DESC
+               LIMIT ?
+             )`,
+        )
+        .run(input.workspaceId, input.workspaceId, maxEntries);
+
+      this.markWorkspaceModified(input.workspaceId, now);
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    return {
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId,
+      filePath: cleanFile,
+      action: input.action,
+      touchedAt: now,
+    };
+  }
+
+  listRecentActivity(
+    workspaceId: string,
+    options?: {
+      excludeConversationId?: string;
+      sinceIso?: string;
+      limit?: number;
+    },
+  ): RecentActivityRecord[] {
+    const conditions = ['workspace_id = ?'];
+    const params: (string | number)[] = [workspaceId];
+
+    if (options?.excludeConversationId) {
+      conditions.push('conversation_id != ?');
+      params.push(options.excludeConversationId);
+    }
+    if (options?.sinceIso) {
+      conditions.push('touched_at > ?');
+      params.push(options.sinceIso);
+    }
+
+    const limit = Math.min(Math.max(options?.limit ?? 15, 1), 100);
+    params.push(limit);
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM recent_activity
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY touched_at DESC
+         LIMIT ?`,
+      )
+      .all(...params) as Record<string, unknown>[];
+
+    return rows.map(mapRecentActivity);
+  }
+
+  getConversationActivityFiles(workspaceId: string, conversationId: string): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT file_path FROM recent_activity
+         WHERE workspace_id = ? AND conversation_id = ?
+         ORDER BY touched_at DESC`,
+      )
+      .all(workspaceId, conversationId) as Array<{ file_path: string }>;
+    return rows.map((r) => String(r.file_path));
+  }
+
+  clearConversationActivity(workspaceId: string, conversationId?: string): number {
+    if (conversationId) {
+      const res = this.db
+        .prepare('DELETE FROM recent_activity WHERE workspace_id = ? AND conversation_id = ?')
+        .run(workspaceId, conversationId);
+      return Number(res.changes);
+    }
+    const res = this.db
+      .prepare('DELETE FROM recent_activity WHERE workspace_id = ?')
+      .run(workspaceId);
+    return Number(res.changes);
+  }
+
+  compactWorkspace(workspaceId: string, options?: CompactMemoryOptions): CompactMemoryResult {
+    const existing = this.getWorkspaceById(workspaceId);
+    if (!existing) {
+      throw new Error(`Workspace no encontrado: ${workspaceId}`);
+    }
+
+    const doneTaskMaxAgeDays = options?.doneTaskMaxAgeDays ?? 14;
+    const keepRecentHandoffs = Math.max(options?.keepRecentHandoffs ?? 5, 1);
+    const activityMaxAgeHours = options?.activityMaxAgeHours ?? 24;
+
+    const now = nowIso();
+    const activityCutoff = new Date(Date.now() - activityMaxAgeHours * 3600 * 1000).toISOString();
+    const taskCutoff = new Date(Date.now() - doneTaskMaxAgeDays * 86400 * 1000).toISOString();
+
+    let purgedActivity = 0;
+    let deletedDoneTasks = 0;
+    let consolidatedHandoffs = 0;
+    let createdMilestoneId: string | null = null;
+
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      // 1. Purgar actividad expirada
+      const actRes = this.db
+        .prepare('DELETE FROM recent_activity WHERE workspace_id = ? AND touched_at < ?')
+        .run(workspaceId, activityCutoff);
+      purgedActivity = Number(actRes.changes);
+
+      // 2. Eliminar tareas completadas antiguas
+      const taskRes = this.db
+        .prepare("DELETE FROM tasks WHERE workspace_id = ? AND status = 'done' AND updated_at < ?")
+        .run(workspaceId, taskCutoff);
+      deletedDoneTasks = Number(taskRes.changes);
+
+      // 3. Consolidar handoffs antiguos manteniendo los últimos N intactos
+      const allHandoffs = this.db
+        .prepare(
+          `SELECT * FROM session_handoffs
+           WHERE workspace_id = ?
+           ORDER BY created_at DESC`,
+        )
+        .all(workspaceId) as Record<string, unknown>[];
+
+      if (allHandoffs.length > keepRecentHandoffs) {
+        const oldHandoffs = allHandoffs.slice(keepRecentHandoffs).map(mapHandoff);
+        consolidatedHandoffs = oldHandoffs.length;
+
+        const oldestDate = oldHandoffs[oldHandoffs.length - 1].createdAt.slice(0, 10);
+        const newestDate = oldHandoffs[0].createdAt.slice(0, 10);
+        const title = `Historial consolidado (${consolidatedHandoffs} entregas · ${oldestDate} a ${newestDate})`;
+
+        const summaryLines = oldHandoffs.map((h) => {
+          const filesPart =
+            h.filesTouched.length > 0 ? ` [${h.filesTouched.slice(0, 4).join(', ')}]` : '';
+          return `- (${h.createdAt.slice(0, 10)}) ${h.title}: ${h.summary.replace(/\s+/g, ' ').slice(0, 180)}${filesPart}`;
+        });
+
+        const milestoneId = newId('mem');
+        this.db
+          .prepare(
+            `INSERT INTO memories (
+               id, workspace_id, kind, title, content, rationale, tags, status, superseded_by, pinned, source_conversation_id, created_at, updated_at
+             ) VALUES (?, ?, 'milestone', ?, ?, ?, ?, 'active', NULL, 0, NULL, ?, ?)`,
+          )
+          .run(
+            milestoneId,
+            workspaceId,
+            title,
+            summaryLines.join('\n'),
+            'Compactación automática de entregas históricas para mantener ágil la memoria del proyecto.',
+            JSON.stringify(['compactado', 'historial']),
+            now,
+            now,
+          );
+        createdMilestoneId = milestoneId;
+
+        const delStmt = this.db.prepare('DELETE FROM session_handoffs WHERE id = ?');
+        for (const h of oldHandoffs) {
+          delStmt.run(h.id);
+        }
+      }
+
+      if (purgedActivity > 0 || deletedDoneTasks > 0 || consolidatedHandoffs > 0) {
+        this.markWorkspaceModified(workspaceId, now);
+      }
+
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    try {
+      this.db.exec('PRAGMA optimize;');
+    } catch {
+      // Ignorar si optimize no está disponible.
+    }
+
+    return {
+      purgedActivity,
+      deletedDoneTasks,
+      consolidatedHandoffs,
+      createdMilestoneId,
     };
   }
 
@@ -616,6 +864,24 @@ export class ProjectMemoryRepository {
           stmt.run(now, taskId, input.workspaceId);
         }
       }
+
+      // Purgar actividad cruda ya resumida por este handoff (y actividad expirada > 24h)
+      if (input.conversationId) {
+        this.db
+          .prepare('DELETE FROM recent_activity WHERE workspace_id = ? AND conversation_id = ?')
+          .run(input.workspaceId, input.conversationId);
+        this.db
+          .prepare(
+            `INSERT INTO conversation_sync (conversation_id, workspace_id, last_synced_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(conversation_id, workspace_id) DO UPDATE SET last_synced_at = excluded.last_synced_at`,
+          )
+          .run(input.conversationId, input.workspaceId, now);
+      }
+      const cutoffIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      this.db
+        .prepare('DELETE FROM recent_activity WHERE workspace_id = ? AND touched_at < ?')
+        .run(input.workspaceId, cutoffIso);
 
       this.db
         .prepare('UPDATE workspaces SET updated_at = ?, last_accessed_at = ? WHERE id = ?')

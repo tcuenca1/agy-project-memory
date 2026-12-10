@@ -372,6 +372,30 @@ export function App(): React.ReactElement {
     }
   };
 
+  const handleCompactMemory = async () => {
+    if (!activeWorkspace) return;
+    const res = await callTool<{
+      result: {
+        purgedActivity: number;
+        deletedDoneTasks: number;
+        consolidatedHandoffs: number;
+      };
+      dashboard: ProjectDashboard;
+    }>('app_compact_memory', {
+      workspace_id: activeWorkspace.id,
+    });
+    if (res?.dashboard) {
+      setDashboard(res.dashboard);
+      const { purgedActivity, deletedDoneTasks, consolidatedHandoffs } = res.result;
+      const total = purgedActivity + deletedDoneTasks + consolidatedHandoffs;
+      showToast(
+        total === 0
+          ? 'La memoria ya está compacta'
+          : `Compactado: ${consolidatedHandoffs} entregas, ${deletedDoneTasks} tareas, ${purgedActivity} actividad`,
+      );
+    }
+  };
+
   const handleAttachToPrompt = async (title: string, content: string, rationale?: string) => {
     const app = mcpAppRef.current;
     if (!app || !canAttachContext) return;
@@ -441,6 +465,15 @@ export function App(): React.ReactElement {
             title="Actualizar"
           >
             ↻
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void handleCompactMemory()}
+            disabled={loading || !connected || !activeWorkspace}
+            title="Compactar memoria (limpiar tareas antiguas y consolidar entregas)"
+          >
+            🧹
           </button>
           <button
             type="button"

@@ -27,8 +27,8 @@ Plugin open-source para **Antigravity** que elimina el aislamiento entre chats d
 | Componente | Ubicación | Responsabilidad |
 | :--- | :--- | :--- |
 | **Core SQLite + FTS5** | `src/core/` | Normalización de workspaces (resolución a raíz Git), migraciones WAL, repositorio CRUD, búsqueda BM25 y formateador compacto con límite de caracteres. |
-| **Hooks `SessionStart` y `PreInvocation`** | `hooks.json` + `src/hooks/` | `SessionStart` inyecta el contexto compacto al iniciar chat; `PreInvocation` rastrea el proyecto activo e inyecta un delta solo cuando otro chat (o la UI) modificó la memoria (0 tokens si no hubo cambios). |
-| **Servidor MCP** | `mcp_config.json` + `src/mcp/` | Expone 7 herramientas para el agente, 9 herramientas `app-only` (`visibility: ["app"]`) y el recurso `ui://agy-project-memory/app.html`. |
+| **Hooks (`SessionStart`, `PreInvocation`, `PostToolUse`, `Stop`)** | `hooks.json` + `src/hooks/` | `SessionStart` inyecta contexto inicial; `PreInvocation` sincroniza deltas sin eco (0 tokens si no hubo cambios); `PostToolUse` registra archivos editados (`write_file`/`edit_file`); `Stop` solicita un handoff breve si se editaron ≥ 2 archivos sin resumen. |
+| **Servidor MCP** | `mcp_config.json` + `src/mcp/` | Expone 8 herramientas para el agente, 10 herramientas `app-only` (`visibility: ["app"]`) y el recurso `ui://agy-project-memory/app.html`. |
 | **MCP App (UI)** | `ui/` → `dist/ui/index.html` | Interfaz React conectada con `@modelcontextprotocol/ext-apps` (entrypoints `aux_pane` y `global`), con persistencia inmediata vía `app.callServerTool()`. |
 | **Regla y Skill** | `rules/AGENTS.md`, `skills/project-memory/SKILL.md` | Definen el protocolo de lectura, registro de ADRs y cierre limpio de sesiones entre chats. |
 
@@ -43,6 +43,7 @@ Plugin open-source para **Antigravity** que elimina el aislamiento entre chats d
 | `log_session_handoff` | Registra el resumen de entrega de un chat, archivos tocados, próximos pasos y completa tareas atómicamente. |
 | `search_memory` | Búsqueda full-text FTS5 con ranking BM25, *snippets* y filtro por tipo. |
 | `open_memory_panel` | Abre o refresca el panel visual **Memoria de Proyecto** en el panel lateral (`aux_pane`). |
+| `compact_memory` | Purga actividad expirada (> 24 h), elimina tareas `done` antiguas (> 14 días) y consolida entregas viejas en un hito (`milestone`) conservando las últimas 5 intactas. |
 
 ---
 
@@ -98,6 +99,8 @@ npm test
 | `AGY_MEMORY_DATA_DIR` | Sobrescribe el directorio donde se guarda `memory.sqlite` (por defecto usa `${PLUGIN_DATA}`). |
 | `AGY_MEMORY_MAX_INJECT_CHARS` | Límite máximo de caracteres del `systemMessage` inyectado en `SessionStart` (por defecto `3200`). |
 | `AGY_MEMORY_APP_HTML` | Ruta a un `index.html` alternativo para iterar la interfaz de la MCP App sin recompilar el servidor. |
+| `AGY_MEMORY_AUTO_HANDOFF` | Activa o desactiva (`false`) el recordatorio automático de handoff en el hook `Stop` (por defecto activado). |
+| `AGY_MEMORY_AUTO_HANDOFF_MIN_FILES` | Mínimo de archivos editados sin handoff para disparar el hook `Stop` (por defecto `2`). |
 
 ---
 

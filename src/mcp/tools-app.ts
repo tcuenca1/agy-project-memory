@@ -256,4 +256,29 @@ export function registerAppTools(server: McpServer, repo: ProjectMemoryRepositor
       };
     },
   );
+
+  server.registerTool(
+    'app_compact_memory',
+    {
+      title: 'Compactar memoria desde la UI',
+      description: 'Ejecuta la limpieza y consolidación de historial del workspace activo.',
+      inputSchema: {
+        workspace_id: z.string().min(1),
+        done_task_max_age_days: z.number().int().min(1).max(365).optional(),
+        keep_recent_handoffs: z.number().int().min(1).max(50).optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const result = repo.compactWorkspace(args.workspace_id, {
+        doneTaskMaxAgeDays: args.done_task_max_age_days,
+        keepRecentHandoffs: args.keep_recent_handoffs,
+      });
+      const dashboard = repo.getDashboard(args.workspace_id);
+      return {
+        content: [{ type: 'text', text: 'ok' }],
+        structuredContent: { result, dashboard } as unknown as Record<string, unknown>,
+      };
+    },
+  );
 }

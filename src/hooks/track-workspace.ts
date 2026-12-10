@@ -63,9 +63,26 @@ export function runTrackWorkspace(
       return {};
     }
 
-    const delta = repo.getWorkspaceDeltaSince(workspace.id, lastSyncedAt);
-    const deltaMessage = formatDeltaUpdateMessage(workspace, delta, options?.maxDeltaChars);
+    const delta = repo.getWorkspaceDeltaSince(workspace.id, lastSyncedAt, convId);
     repo.upsertConversationSync(convId, workspace.id, workspace.updatedAt);
+
+    // Evitar eco propio: si el único cambio en este intervalo fue actividad registrada
+    // por esta misma conversación (sin recuerdos, tareas, handoffs ni actividad de otros chats),
+    // no inyectar nada.
+    const hasExternalItems =
+      delta.memories.length > 0 ||
+      delta.tasks.length > 0 ||
+      delta.handoffs.length > 0 ||
+      delta.recentActivity.length > 0;
+
+    if (!hasExternalItems) {
+      const ownActivity = repo.getConversationActivityFiles(workspace.id, convId);
+      if (ownActivity.length > 0) {
+        return {};
+      }
+    }
+
+    const deltaMessage = formatDeltaUpdateMessage(workspace, delta, options?.maxDeltaChars);
 
     return {
       injectSteps: [

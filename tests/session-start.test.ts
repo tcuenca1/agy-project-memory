@@ -5,7 +5,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openMemoryDatabase } from '../src/core/db.js';
 import { ProjectMemoryRepository } from '../src/core/repository.js';
+import { runPostToolUse } from '../src/hooks/post-tool-use.js';
 import { runSessionStart } from '../src/hooks/session-start.js';
+import { runStopHook } from '../src/hooks/stop.js';
 import { runTrackWorkspace } from '../src/hooks/track-workspace.js';
 
 const tempDirs: string[] = [];
@@ -193,5 +195,105 @@ describe('Hook SessionStart', () => {
     // 5. Turno posterior sin nuevos cambios vuelve a devolver {} (sin duplicar)
     const afterSync = runTrackWorkspace({ workspacePaths: [wsDir], conversationId: 'chat-A' }, { dbPath });
     expect(afterSync).toEqual({});
+  });
+
+  it('PostToolUse captura ediciones, evita eco en el mismo chat, notifica a otros chats y activa Stop selectivo', async () => {
+    const dataDir = createTempDir('agy-mem-post-data-');
+    const wsDir = createTempDir('agy-mem-post-ws-');
+    const dbPath = path.join(dataDir, 'memory.sqlite');
+
+    // Chat A y Chat B inician sesión en el mismo proyecto
+    runSessionStart({ workspacePaths: [wsDir], conversationId: 'chat-A' }, { dbPath });
+    runSessionStart({ workspacePaths: [wsDir], conversationId: 'chat-B' }, { dbPath });
+
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Chat A edita 2 archivos reales y 1 archivo ignorado (node_modules)
+    runPostToolUse(
+      {
+        conversationId: 'chat-A',
+        workspacePaths: [wsDir],
+        toolCall: { name: 'edit_file', args: { Path: path.join(wsDir, 'src', 'auth.ts') } },
+      },
+      { dbPath },
+    );
+    runPostToolUse(
+      {
+        conversationId: 'chat-A',
+        workspacePaths: [wsDir],
+        toolCall: { name: 'write_file', args: { Path: path.join(wsDir, 'tests', 'auth.test.ts') } },
+      },
+      { dbPath },
+    );
+    runPostToolUse(
+      {
+        conversationId: 'chat-A',
+        workspacePaths: [wsDir],
+        toolCall: { name: 'write_file', args: { Path: path.join(wsDir, 'node_modules', 'x.js') } },
+      },
+      { dbPath },
+    );
+    // Error en herramienta debe ignorarse
+    runPostToolUse(
+      {
+        conversationId: 'chat-A',
+        workspacePaths: [wsDir],
+        error: 'failed',
+        toolCall: { name: 'edit_file', args: { Path: path.join(wsDir, 'src', 'ignored.ts') } },
+      },
+      { dbPath },
+    );
+
+    // Chat A NO debe recibir eco propio en PreInvocation
+    const chatADelta = runTrackWorkspace({ workspacePaths: [wsDir], conversationId: 'chat-A' }, { dbPath });
+    expect(chatADelta).toEqual({});
+
+    // Chat B SÍ recibe el delta con los 2 archivos editados por Chat A (sin node_modules ni error)
+    const chatBDelta = runTrackWorkspace({ workspacePaths: [wsDir], conversationId: 'chat-B' }, { dbPath });
+    expect(chatBDelta.injectSteps).toHaveLength(1);
+    const bMsg = chatBDelta.injectSteps![0].systemMessage.systemMessage;
+    expect(bMsg).toContain('src/auth.ts');
+    expect(bMsg).toContain('tests/auth.test.ts');
+    expect(bMsg).not.toContain('node_modules');
+    expect(bMsg).not.toContain('ignored.ts');
+
+    // Stop en Chat A (2 archivos sin handoff, continuationActive=false) -> pide continue
+    const stopRes = runStopHook(
+      {
+        conversationId: 'chat-A',
+        workspacePaths: [wsDir],
+        terminationReason: 'NO_TOOL_CALL',
+        continuationActive: false,
+      },
+      { dbPath, minFiles: 2 },
+    );
+    expect(stopRes.decision).toBe('continue');
+    expect(stopRes.reason).toContain('log_session_handoff');
+
+    // Stop con continuationActive=true -> no vuelve a insistir (cero bucles)
+    expect(
+      runStopHook(
+        {
+          conversationId: 'chat-A',
+          workspacePaths: [wsDir],
+          terminationReason: 'NO_TOOL_CALL',
+          continuationActive: true,
+        },
+        { dbPath, minFiles: 2 },
+      ),
+    ).toEqual({});
+
+    // Stop desactivado (minFiles: 0) -> {}
+    expect(
+      runStopHook(
+        {
+          conversationId: 'chat-A',
+          workspacePaths: [wsDir],
+          terminationReason: 'NO_TOOL_CALL',
+          continuationActive: false,
+        },
+        { dbPath, minFiles: 0 },
+      ),
+    ).toEqual({});
   });
 });
