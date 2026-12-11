@@ -11,6 +11,7 @@ import type {
   ProjectDashboard,
   RecentActivityRecord,
   SearchHit,
+  SecondaryWorkspaceContext,
   SessionHandoffRecord,
   TaskPriority,
   TaskRecord,
@@ -86,6 +87,7 @@ function mapWorkspace(row: Record<string, unknown>): WorkspaceRecord {
     summary: String(row.summary ?? ''),
     currentFocus: String(row.current_focus ?? ''),
     techStack: parseJsonArray(row.tech_stack),
+    additionalPaths: parseJsonArray(row.additional_paths),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
     lastAccessedAt: String(row.last_accessed_at),
@@ -205,6 +207,51 @@ export class ProjectMemoryRepository {
     this.db
       .prepare('UPDATE workspaces SET last_accessed_at = ? WHERE id = ?')
       .run(nowIso(), workspaceId);
+  }
+
+  /**
+   * Persiste las carpetas secundarias adjuntas al proyecto principal.
+   * No modifica `updated_at` para evitar disparar falsos deltas en chats paralelos.
+   */
+  setAdditionalPaths(workspaceId: string, paths: string[]): void {
+    const existing = this.getWorkspaceById(workspaceId);
+    if (!existing) return;
+
+    const clean = sanitizeTags(paths).filter((p) => p !== existing.path);
+    const nextJson = JSON.stringify(clean);
+    const prevJson = JSON.stringify(existing.additionalPaths);
+    if (nextJson === prevJson) return;
+
+    this.db
+      .prepare('UPDATE workspaces SET additional_paths = ? WHERE id = ?')
+      .run(nextJson, workspaceId);
+  }
+
+  getSecondaryWorkspaceContexts(secondaryWorkspaceIds: string[]): SecondaryWorkspaceContext[] {
+    const results: SecondaryWorkspaceContext[] = [];
+    for (const id of secondaryWorkspaceIds) {
+      const ws = this.getWorkspaceById(id);
+      if (!ws) continue;
+
+      const pinnedMemories = this.listMemories(ws.id, {
+        status: 'active',
+        pinnedOnly: true,
+        limit: 4,
+      });
+      const handoffs = this.listHandoffs(ws.id, 1);
+      const latestHandoff = handoffs[0] ?? null;
+
+      const hasUsefulData =
+        Boolean(ws.summary) ||
+        Boolean(ws.currentFocus) ||
+        pinnedMemories.length > 0 ||
+        Boolean(latestHandoff);
+
+      if (hasUsefulData) {
+        results.push({ workspace: ws, pinnedMemories, latestHandoff });
+      }
+    }
+    return results;
   }
 
   private markWorkspaceModified(workspaceId: string, timestamp = nowIso()): void {

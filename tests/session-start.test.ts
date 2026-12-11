@@ -296,4 +296,117 @@ describe('Hook SessionStart', () => {
       ),
     ).toEqual({});
   });
+
+  it('soporta proyectos multi-carpeta: captura ediciones en carpeta secundaria, propaga contexto y cuenta en Stop', async () => {
+    const dataDir = createTempDir('agy-mem-multi-data-');
+    const folderA = createTempDir('agy-mem-folder-a-');
+    const folderB = createTempDir('agy-mem-folder-b-');
+    const dbPath = path.join(dataDir, 'memory.sqlite');
+    const folderBName = path.basename(folderB);
+
+    // 1. Pre-poblar memoria propia en folderB (ej. carpeta de documentación o backend existente)
+    const db = openMemoryDatabase(dbPath);
+    const repo = new ProjectMemoryRepository(db);
+    const wsB = repo.ensureWorkspace(folderB);
+    repo.updateWorkspaceState(wsB.id, {
+      summary: 'Repositorio de documentación técnica compartida.',
+      currentFocus: 'Actualizar manual de arquitectura.',
+    });
+    repo.createMemory({
+      workspaceId: wsB.id,
+      kind: 'decision',
+      title: 'Usar Markdown estándar en docs',
+      content: 'Todos los manuales se escriben en GFM.',
+      pinned: true,
+    });
+    db.close();
+
+    // 2. Chat 1 y Chat 2 abren el proyecto con 2 carpetas: [folderA, folderB]
+    const startOut = runSessionStart(
+      { workspacePaths: [folderA, folderB], conversationId: 'chat-1' },
+      { dbPath },
+    );
+    const startMsg = startOut.injectSteps![0].systemMessage.systemMessage;
+    expect(startMsg).toContain('Contexto de carpetas adicionales vinculadas');
+    expect(startMsg).toContain(folderBName);
+    expect(startMsg).toContain('Actualizar manual de arquitectura.');
+
+    runSessionStart({ workspacePaths: [folderA, folderB], conversationId: 'chat-2' }, { dbPath });
+    // Chat 3 está abierto directamente en folderB
+    runSessionStart({ workspacePaths: [folderB], conversationId: 'chat-3' }, { dbPath });
+
+    await new Promise((r) => setTimeout(r, 5));
+
+    // 3. Chat 1 edita 1 archivo en folderA y 1 archivo en folderB
+    runPostToolUse(
+      {
+        conversationId: 'chat-1',
+        workspacePaths: [folderA, folderB],
+        toolCall: { name: 'edit_file', args: { Path: path.join(folderA, 'src', 'index.ts') } },
+      },
+      { dbPath },
+    );
+    runPostToolUse(
+      {
+        conversationId: 'chat-1',
+        workspacePaths: [folderA, folderB],
+        toolCall: { name: 'write_file', args: { Path: path.join(folderB, 'docs', 'guia.md') } },
+      },
+      { dbPath },
+    );
+
+    // Chat 1 NO recibe eco propio
+    expect(
+      runTrackWorkspace({ workspacePaths: [folderA, folderB], conversationId: 'chat-1' }, { dbPath }),
+    ).toEqual({});
+
+    // Chat 2 (mismo proyecto multi-carpeta) recibe ambos archivos en el delta
+    const chat2Delta = runTrackWorkspace(
+      { workspacePaths: [folderA, folderB], conversationId: 'chat-2' },
+      { dbPath },
+    );
+    expect(chat2Delta.injectSteps).toHaveLength(1);
+    const msg2 = chat2Delta.injectSteps![0].systemMessage.systemMessage;
+    expect(msg2).toContain('src/index.ts');
+    expect(msg2).toContain(`[${folderBName}]/docs/guia.md`);
+
+    // Chat 3 (abierto directamente en folderB) también recibe la edición en docs/guia.md
+    const chat3Delta = runTrackWorkspace(
+      { workspacePaths: [folderB], conversationId: 'chat-3' },
+      { dbPath },
+    );
+    expect(chat3Delta.injectSteps).toHaveLength(1);
+    expect(chat3Delta.injectSteps![0].systemMessage.systemMessage).toContain('docs/guia.md');
+
+    // Stop en Chat 1 cuenta 2 archivos (1 en A + 1 en B) y solicita handoff
+    const stopOut = runStopHook(
+      {
+        conversationId: 'chat-1',
+        workspacePaths: [folderA, folderB],
+        terminationReason: 'NO_TOOL_CALL',
+        continuationActive: false,
+      },
+      { dbPath, minFiles: 2 },
+    );
+    expect(stopOut.decision).toBe('continue');
+
+    // 4. Si Chat 3 guarda una nueva decisión en folderB, Chat 2 ([folderA, folderB]) recibe ese delta
+    await new Promise((r) => setTimeout(r, 5));
+    const db2 = openMemoryDatabase(dbPath);
+    const repo2 = new ProjectMemoryRepository(db2);
+    repo2.createMemory({
+      workspaceId: wsB.id,
+      kind: 'note',
+      title: 'Cambio reciente en carpeta B',
+      content: 'Se agregó nueva sección al manual.',
+    });
+    db2.close();
+
+    const chat2SecDelta = runTrackWorkspace(
+      { workspacePaths: [folderA, folderB], conversationId: 'chat-2' },
+      { dbPath },
+    );
+    expect(chat2SecDelta.injectSteps).toHaveLength(1);
+    expect(chat2SecDelta.injectSteps![0].systemMessage.systemMessage).toContain('Cambio reciente en carpeta B');
+  });
 });

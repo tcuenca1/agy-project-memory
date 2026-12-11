@@ -10,6 +10,7 @@ export interface WorkspaceRecord {
   summary: string;
   currentFocus: string;
   techStack: string[];
+  additionalPaths?: string[];
   createdAt: string;
   updatedAt: string;
   lastAccessedAt: string;

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { resolveWorkspaceList } from '../core/paths.js';
 import type { ProjectMemoryRepository } from '../core/repository.js';
 import type { WorkspaceRecord } from '../core/types.js';
 
@@ -55,12 +56,25 @@ export async function resolveActiveWorkspaceFromHost(
     const caps = server.server.getClientCapabilities();
     if (caps?.roots) {
       const { roots } = await server.server.listRoots();
-      const firstFileRoot = roots?.find((r) => r.uri?.startsWith('file://'));
-      if (firstFileRoot?.uri) {
-        const localPath = fileURLToPath(firstFileRoot.uri);
-        if (localPath) {
-          return repo.ensureWorkspace(localPath);
-        }
+      const filePaths = (roots ?? [])
+        .filter((r) => r.uri?.startsWith('file://'))
+        .map((r) => {
+          try {
+            return fileURLToPath(r.uri);
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean);
+
+      const resolvedList = resolveWorkspaceList(filePaths);
+      if (resolvedList.length > 0) {
+        const primary = repo.ensureWorkspace(resolvedList[0].path);
+        repo.setAdditionalPaths(
+          primary.id,
+          resolvedList.slice(1).map((w) => w.path),
+        );
+        return repo.getWorkspaceById(primary.id);
       }
     }
   } catch {

@@ -1,7 +1,8 @@
 import { openMemoryDatabase } from '../core/db.js';
 import { formatDeltaUpdateMessage } from '../core/formatter.js';
-import { resolveDbPath, resolveWorkspace } from '../core/paths.js';
+import { resolveDbPath, resolveWorkspaceList } from '../core/paths.js';
 import { ProjectMemoryRepository } from '../core/repository.js';
+import type { WorkspaceRecord } from '../core/types.js';
 
 export interface PreInvocationHookInput {
   conversationId?: string;
@@ -19,76 +20,106 @@ export interface PreInvocationHookOutput {
   }>;
 }
 
+function collectDeltaForWorkspace(
+  repo: ProjectMemoryRepository,
+  workspace: WorkspaceRecord,
+  convId: string,
+  maxDeltaChars?: number,
+): string | null {
+  const lastSyncedAt = repo.getConversationSync(convId, workspace.id);
+  if (!lastSyncedAt) {
+    repo.upsertConversationSync(convId, workspace.id, workspace.updatedAt);
+    return null;
+  }
+
+  if (workspace.updatedAt <= lastSyncedAt) {
+    return null;
+  }
+
+  const delta = repo.getWorkspaceDeltaSince(workspace.id, lastSyncedAt, convId);
+  repo.upsertConversationSync(convId, workspace.id, workspace.updatedAt);
+
+  const hasExternalItems =
+    delta.memories.length > 0 ||
+    delta.tasks.length > 0 ||
+    delta.handoffs.length > 0 ||
+    delta.recentActivity.length > 0;
+
+  if (!hasExternalItems) {
+    const ownActivity = repo.getConversationActivityFiles(workspace.id, convId);
+    if (ownActivity.length > 0) {
+      return null;
+    }
+  }
+
+  return formatDeltaUpdateMessage(workspace, delta, maxDeltaChars);
+}
+
 /**
  * Hook ligero de `PreInvocation`:
- * 1. Actualiza `last_accessed_at` cuando el usuario cambia a otro workspace (para el panel lateral).
- * 2. Sincronización por delta entre chats paralelos:
- *    - Si ningún otro chat modificó la memoria desde el último turno de esta conversación -> `{}` (0 tokens).
- *    - Si `workspaces.updated_at` avanzó -> inyecta un bloque delta compacto solo con lo nuevo.
+ * 1. Actualiza `last_accessed_at` y `additionalPaths` del workspace principal.
+ * 2. Sincronización por delta entre chats paralelos (incluyendo carpetas secundarias vinculadas):
+ *    - Si ningún otro chat modificó la memoria desde el último turno -> `{}` (0 tokens).
+ *    - Si el workspace principal o alguna carpeta secundaria existente avanzó -> inyecta solo el delta.
  */
 export function runTrackWorkspace(
   payload: PreInvocationHookInput,
   options?: { dbPath?: string; maxDeltaChars?: number },
 ): PreInvocationHookOutput {
-  const targetPath = payload.workspacePaths?.find((p) => p.trim().length > 0) || payload.cwd;
-  if (!targetPath) {
+  const allWorkspaces = resolveWorkspaceList(payload.workspacePaths, payload.cwd);
+  if (allWorkspaces.length === 0) {
     return {};
   }
 
-  const resolved = resolveWorkspace(targetPath);
+  const primaryResolved = allWorkspaces[0];
+  const secondaryResolved = allWorkspaces.slice(1);
+
   const dbPath = options?.dbPath ?? resolveDbPath();
   const db = openMemoryDatabase(dbPath);
   try {
     const repo = new ProjectMemoryRepository(db);
     const currentMostRecent = repo.getMostRecentWorkspace();
-    const workspace =
-      !currentMostRecent || currentMostRecent.id !== resolved.id
-        ? repo.ensureWorkspace(targetPath)
+    const primaryWs =
+      !currentMostRecent || currentMostRecent.id !== primaryResolved.id
+        ? repo.ensureWorkspace(primaryResolved.path)
         : currentMostRecent;
+
+    repo.setAdditionalPaths(
+      primaryWs.id,
+      secondaryResolved.map((w) => w.path),
+    );
 
     const convId = payload.conversationId?.trim();
     if (!convId) {
       return {};
     }
 
-    const lastSyncedAt = repo.getConversationSync(convId, workspace.id);
-    if (!lastSyncedAt) {
-      // Primera vez que este chat pasa por PreInvocation (ej. chat previo al plugin):
-      // registrar marca de sincronización para recibir deltas a partir de aquí sin duplicar SessionStart.
-      repo.upsertConversationSync(convId, workspace.id, workspace.updatedAt);
-      return {};
+    const deltaBlocks: string[] = [];
+
+    const primaryDelta = collectDeltaForWorkspace(repo, primaryWs, convId, options?.maxDeltaChars);
+    if (primaryDelta) {
+      deltaBlocks.push(primaryDelta);
     }
 
-    if (workspace.updatedAt <= lastSyncedAt) {
-      return {};
-    }
-
-    const delta = repo.getWorkspaceDeltaSince(workspace.id, lastSyncedAt, convId);
-    repo.upsertConversationSync(convId, workspace.id, workspace.updatedAt);
-
-    // Evitar eco propio: si el único cambio en este intervalo fue actividad registrada
-    // por esta misma conversación (sin recuerdos, tareas, handoffs ni actividad de otros chats),
-    // no inyectar nada.
-    const hasExternalItems =
-      delta.memories.length > 0 ||
-      delta.tasks.length > 0 ||
-      delta.handoffs.length > 0 ||
-      delta.recentActivity.length > 0;
-
-    if (!hasExternalItems) {
-      const ownActivity = repo.getConversationActivityFiles(workspace.id, convId);
-      if (ownActivity.length > 0) {
-        return {};
+    // Revisar también deltas en carpetas secundarias que ya tengan memoria propia en SQLite
+    for (const secResolved of secondaryResolved) {
+      const secWs = repo.getWorkspaceById(secResolved.id);
+      if (!secWs) continue;
+      const secDelta = collectDeltaForWorkspace(repo, secWs, convId, 800);
+      if (secDelta) {
+        deltaBlocks.push(secDelta);
       }
     }
 
-    const deltaMessage = formatDeltaUpdateMessage(workspace, delta, options?.maxDeltaChars);
+    if (deltaBlocks.length === 0) {
+      return {};
+    }
 
     return {
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: deltaMessage,
+            systemMessage: deltaBlocks.join('\n\n'),
           },
         },
       ],

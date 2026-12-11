@@ -1,6 +1,6 @@
 import { openMemoryDatabase } from '../core/db.js';
 import { formatSessionStartMessage } from '../core/formatter.js';
-import { resolveDbPath } from '../core/paths.js';
+import { resolveDbPath, resolveWorkspaceList } from '../core/paths.js';
 import { ProjectMemoryRepository } from '../core/repository.js';
 
 export interface SessionStartHookInput {
@@ -31,16 +31,25 @@ export function runSessionStart(
   payload: SessionStartHookInput,
   options?: { dbPath?: string; maxChars?: number },
 ): SessionStartHookOutput {
-  const targetPath = payload.workspacePaths?.find((p) => p.trim().length > 0) || payload.cwd;
-  if (!targetPath) {
+  const allWorkspaces = resolveWorkspaceList(payload.workspacePaths, payload.cwd);
+  if (allWorkspaces.length === 0) {
     return {};
   }
+
+  const primaryResolved = allWorkspaces[0];
+  const secondaryResolved = allWorkspaces.slice(1);
 
   const dbPath = options?.dbPath ?? resolveDbPath();
   const db = openMemoryDatabase(dbPath);
   try {
     const repo = new ProjectMemoryRepository(db);
-    const workspace = repo.ensureWorkspace(targetPath);
+    repo.ensureWorkspace(primaryResolved.path);
+    repo.setAdditionalPaths(
+      primaryResolved.id,
+      secondaryResolved.map((w) => w.path),
+    );
+    const workspace = repo.getWorkspaceById(primaryResolved.id)!;
+
     const memories = repo.listMemories(workspace.id, { status: 'active', limit: 30 });
     const tasks = repo.listTasks(workspace.id, { includeDone: false, limit: 20 });
     const handoffs = repo.listHandoffs(workspace.id, 5);
@@ -48,14 +57,22 @@ export function runSessionStart(
       excludeConversationId: payload.conversationId?.trim(),
       limit: 10,
     });
+    const secondaryContexts = repo.getSecondaryWorkspaceContexts(
+      secondaryResolved.map((w) => w.id),
+    );
 
-    if (payload.conversationId?.trim()) {
-      repo.upsertConversationSync(payload.conversationId.trim(), workspace.id, workspace.updatedAt);
+    const convId = payload.conversationId?.trim();
+    if (convId) {
+      repo.upsertConversationSync(convId, workspace.id, workspace.updatedAt);
+      for (const sec of secondaryContexts) {
+        repo.upsertConversationSync(convId, sec.workspace.id, sec.workspace.updatedAt);
+      }
     }
 
     const message = formatSessionStartMessage(workspace, memories, tasks, handoffs, {
       maxChars: options?.maxChars,
       recentActivity,
+      secondaryContexts,
     });
 
     if (!message.trim()) {

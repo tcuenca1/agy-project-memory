@@ -1,6 +1,7 @@
 import type {
   MemoryRecord,
   RecentActivityRecord,
+  SecondaryWorkspaceContext,
   SessionHandoffRecord,
   TaskRecord,
   WorkspaceRecord,
@@ -48,13 +49,17 @@ export function formatSessionStartMessage(
   memories: MemoryRecord[],
   tasks: TaskRecord[],
   handoffs: SessionHandoffRecord[],
-  options?: FormatContextOptions & { recentActivity?: RecentActivityRecord[] },
+  options?: FormatContextOptions & {
+    recentActivity?: RecentActivityRecord[];
+    secondaryContexts?: SecondaryWorkspaceContext[];
+  },
 ): string {
   const maxChars = options?.maxChars ?? 3200;
   const maxDecisions = options?.maxDecisions ?? 6;
   const maxTasks = options?.maxTasks ?? 8;
   const maxHandoffs = options?.maxHandoffs ?? 3;
   const recentActivity = options?.recentActivity ?? [];
+  const secondaryContexts = options?.secondaryContexts ?? [];
 
   const activeMemories = memories.filter((m) => m.status === 'active');
   const activeTasks = tasks.filter((t) => t.status !== 'done');
@@ -66,7 +71,8 @@ export function formatSessionStartMessage(
     activeMemories.length === 0 &&
     activeTasks.length === 0 &&
     handoffs.length === 0 &&
-    recentActivity.length === 0;
+    recentActivity.length === 0 &&
+    secondaryContexts.length === 0;
 
   const header = `[Memoria de Proyecto · ${workspace.name} | workspace_path: ${workspace.path}]`;
 
@@ -89,6 +95,9 @@ export function formatSessionStartMessage(
   }
   if (workspace.techStack.length > 0) {
     stateLines.push(`- **Stack:** ${workspace.techStack.join(', ')}`);
+  }
+  if (workspace.additionalPaths.length > 0) {
+    stateLines.push(`- **Carpetas vinculadas:** ${workspace.additionalPaths.join(', ')}`);
   }
   if (stateLines.length > 0) {
     sections.push(stateLines.join('\n'));
@@ -152,6 +161,24 @@ export function formatSessionStartMessage(
     const shown = uniqueFiles.slice(0, 8).join(', ');
     const extra = uniqueFiles.length > 8 ? ` (+${uniqueFiles.length - 8} más)` : '';
     sections.push(`**Archivos modificados recientemente en otros chats:** ${shown}${extra}`);
+  }
+
+  // 6. Contexto compacto de carpetas secundarias con memoria propia
+  if (secondaryContexts.length > 0) {
+    const lines = ['**Contexto de carpetas adicionales vinculadas:**'];
+    for (const sec of secondaryContexts.slice(0, 3)) {
+      const parts: string[] = [];
+      if (sec.workspace.currentFocus) parts.push(`Foco: ${clip(sec.workspace.currentFocus, 110)}`);
+      else if (sec.workspace.summary) parts.push(clip(sec.workspace.summary, 130));
+      if (sec.latestHandoff) {
+        parts.push(`Última entrega: ${clip(sec.latestHandoff.title, 70)}`);
+      }
+      if (sec.pinnedMemories.length > 0) {
+        parts.push(`Fijado: ${clip(sec.pinnedMemories[0].title, 60)}`);
+      }
+      lines.push(`- **${sec.workspace.name}** (${sec.workspace.path}): ${parts.join(' · ')}`);
+    }
+    sections.push(lines.join('\n'));
   }
 
   const footer =

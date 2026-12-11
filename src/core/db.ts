@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 
 const SCHEMA_V1_SQL = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -188,6 +188,12 @@ function applyMigrations(db: DatabaseSync): void {
       }
       if (version < 3) {
         db.exec(SCHEMA_V3_SQL);
+      }
+      if (version < 4) {
+        const cols = db.prepare('PRAGMA table_info(workspaces)').all() as Array<{ name: string }>;
+        if (!cols.some((c) => c.name === 'additional_paths')) {
+          db.exec("ALTER TABLE workspaces ADD COLUMN additional_paths TEXT NOT NULL DEFAULT '[]';");
+        }
       }
       db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(
         CURRENT_SCHEMA_VERSION,

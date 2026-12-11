@@ -10,9 +10,16 @@ export interface WorkspaceRecord {
   summary: string;
   currentFocus: string;
   techStack: string[];
+  additionalPaths: string[];
   createdAt: string;
   updatedAt: string;
   lastAccessedAt: string;
+}
+
+export interface SecondaryWorkspaceContext {
+  workspace: WorkspaceRecord;
+  pinnedMemories: MemoryRecord[];
+  latestHandoff: SessionHandoffRecord | null;
 }
 
 export interface MemoryRecord {

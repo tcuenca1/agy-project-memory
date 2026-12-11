@@ -1,6 +1,5 @@
-import path from 'node:path';
 import { openMemoryDatabase } from '../core/db.js';
-import { normalizeWorkspacePath, resolveDbPath, resolveWorkspace } from '../core/paths.js';
+import { matchFileToWorkspaces, resolveDbPath, resolveWorkspaceList } from '../core/paths.js';
 import { ProjectMemoryRepository } from '../core/repository.js';
 import type { ActivityAction } from '../core/types.js';
 
@@ -17,8 +16,6 @@ export interface PostToolUseHookInput {
   hookEventName?: string;
 }
 
-const IGNORED_SEGMENTS = new Set(['.gemini', 'node_modules', 'dist', '.git', '.next', 'build', 'coverage']);
-
 function extractFilePath(args?: Record<string, unknown>): string | null {
   if (!args) return null;
   const candidate =
@@ -29,29 +26,6 @@ function extractFilePath(args?: Record<string, unknown>): string | null {
     args.filePath ??
     args.file_path;
   return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : null;
-}
-
-function toRelativeWorkspaceFile(workspaceRootNormalized: string, rawFilePath: string): string | null {
-  const normalizedFile = normalizeWorkspacePath(rawFilePath);
-  const prefix = workspaceRootNormalized.endsWith('/')
-    ? workspaceRootNormalized
-    : `${workspaceRootNormalized}/`;
-
-  if (!normalizedFile.startsWith(prefix)) {
-    return null;
-  }
-
-  const relative = normalizedFile.slice(prefix.length);
-  if (!relative || relative.startsWith('..')) {
-    return null;
-  }
-
-  const segments = relative.split('/');
-  if (segments.some((seg) => IGNORED_SEGMENTS.has(seg))) {
-    return null;
-  }
-
-  return relative;
 }
 
 export function runPostToolUse(
@@ -71,32 +45,51 @@ export function runPostToolUse(
     return {};
   }
 
-  const targetWs = payload.workspacePaths?.find((p) => p.trim().length > 0) || payload.cwd;
+  const allWorkspaces = resolveWorkspaceList(payload.workspacePaths, payload.cwd);
   const convId = payload.conversationId?.trim();
   const rawFile = extractFilePath(payload.toolCall?.args);
 
-  if (!targetWs || !convId || !rawFile) {
+  if (allWorkspaces.length === 0 || !convId || !rawFile) {
     return {};
   }
 
-  const resolvedWs = resolveWorkspace(targetWs);
-  const absoluteFile = path.isAbsolute(rawFile) ? rawFile : path.resolve(targetWs, rawFile);
-  const relativeFile = toRelativeWorkspaceFile(resolvedWs.path, absoluteFile);
-  if (!relativeFile) {
+  const matched = matchFileToWorkspaces(rawFile, allWorkspaces, payload.cwd || allWorkspaces[0].path);
+  if (!matched) {
     return {};
   }
+
+  const primaryResolved = allWorkspaces[0];
+  const secondaryPaths = allWorkspaces.slice(1).map((w) => w.path);
 
   const dbPath = options?.dbPath ?? resolveDbPath();
   const db = openMemoryDatabase(dbPath);
   try {
     const repo = new ProjectMemoryRepository(db);
-    const workspace = repo.ensureWorkspace(targetWs);
+    const primaryWs = repo.ensureWorkspace(primaryResolved.path);
+    repo.setAdditionalPaths(primaryWs.id, secondaryPaths);
+
+    // Registrar siempre en el workspace principal (con prefijo `[carpeta]/...` si fue en una carpeta secundaria)
     repo.recordFileActivity({
-      workspaceId: workspace.id,
+      workspaceId: primaryWs.id,
       conversationId: convId,
-      filePath: relativeFile,
+      filePath: matched.displayPath,
       action,
     });
+
+    // Si la edición ocurrió en una carpeta secundaria que ya tiene su propia memoria en SQLite,
+    // reflejar también la actividad allí para chats abiertos directamente en esa carpeta.
+    if (!matched.isPrimary) {
+      const existingSecondary = repo.getWorkspaceById(matched.workspace.id);
+      if (existingSecondary) {
+        repo.recordFileActivity({
+          workspaceId: existingSecondary.id,
+          conversationId: convId,
+          filePath: matched.rawRelativePath,
+          action,
+        });
+      }
+    }
+
     return {};
   } finally {
     db.close();

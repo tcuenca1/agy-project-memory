@@ -1,5 +1,5 @@
 import { openMemoryDatabase } from '../core/db.js';
-import { resolveDbPath } from '../core/paths.js';
+import { resolveDbPath, resolveWorkspaceList } from '../core/paths.js';
 import { ProjectMemoryRepository } from '../core/repository.js';
 
 export interface StopHookInput {
@@ -60,9 +60,9 @@ export function runStopHook(
     return {};
   }
 
-  const targetWs = payload.workspacePaths?.find((p) => p.trim().length > 0) || payload.cwd;
+  const allWorkspaces = resolveWorkspaceList(payload.workspacePaths, payload.cwd);
   const convId = payload.conversationId?.trim();
-  if (!targetWs || !convId) {
+  if (allWorkspaces.length === 0 || !convId) {
     return {};
   }
 
@@ -70,7 +70,7 @@ export function runStopHook(
   const db = openMemoryDatabase(dbPath);
   try {
     const repo = new ProjectMemoryRepository(db);
-    const workspace = repo.getWorkspaceByPath(targetWs);
+    const workspace = repo.getWorkspaceById(allWorkspaces[0].id);
     if (!workspace) {
       return {};
     }

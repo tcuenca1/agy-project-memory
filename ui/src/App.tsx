@@ -492,6 +492,16 @@ export function App(): React.ReactElement {
           <>
             <div className="workspace-path" title={activeWorkspace.path}>
               {activeWorkspace.path}
+              {activeWorkspace.additionalPaths && activeWorkspace.additionalPaths.length > 0 && (
+                <span
+                  className="tag"
+                  style={{ marginLeft: 6 }}
+                  title={`Carpetas adicionales:\n${activeWorkspace.additionalPaths.join('\n')}`}
+                >
+                  +{activeWorkspace.additionalPaths.length}{' '}
+                  {activeWorkspace.additionalPaths.length === 1 ? 'carpeta' : 'carpetas'}
+                </span>
+              )}
             </div>
             <div className="stats-strip">
               <span className="stat-chip">

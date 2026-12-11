@@ -13,7 +13,7 @@ Plugin open-source para **Antigravity** que elimina el aislamiento entre chats d
 ## Características principales
 
 - **Inyección automática en `SessionStart`:** cada nuevo chat recibe un `systemMessage` compacto con el resumen del proyecto, foco actual, recuerdos fijados (`pinned`), decisiones recientes, tareas activas y últimas entregas de otros chats.
-- **Aislamiento estricto por proyecto:** resuelve la identidad del workspace a la raíz del repositorio Git (`.git`) cuando existe, evitando fugas de contexto entre proyectos distintos.
+- **Aislamiento por proyecto y soporte multi-carpeta:** resuelve la identidad del workspace a la raíz del repositorio Git (`.git`) cuando existe, y rastrea automáticamente carpetas adicionales adjuntas al proyecto (capturando ediciones, inyectando contexto y sincronizando deltas entre ellas).
 - **Búsqueda histórica con SQLite FTS5 + BM25:** motor nativo `node:sqlite` (cero compilación C++ / `node-gyp`), modo WAL para concurrencia entre hook y servidor MCP, triggers automáticos y tokenizador `unicode61 remove_diacritics 2` (ignora tildes).
 - **Panel visual en tiempo real (`aux_pane` y `global`):** MCP App autocontenida (React + `vite-plugin-singlefile`) con soporte dinámico de tema claro/oscuro para buscar, fijar, editar o eliminar recuerdos, tareas y entregas, además de adjuntar recuerdos al próximo prompt.
 - **Regla y skill integradas:** `rules/AGENTS.md` y `skills/project-memory/SKILL.md` guían automáticamente a cualquier chat para consultar la memoria antes de asumir detalles y registrar handoffs al concluir un bloque de trabajo.
